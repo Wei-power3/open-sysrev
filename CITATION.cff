@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you refer to this software, please cite it as below."
+title: "open-sysrev: open-source, AI-assisted, human-decided systematic reviews"
+type: software
+authors:
+  - family-names: Lin
+    given-names: Wei-Che
+version: 0.0.1.dev0
+date-released: 2026-12-20
+license: MIT
+repository-code: "https://github.com/Wei-power3/open-sysrev"
+abstract: >-
+  Pre-alpha, open-source Python toolkit for systematic reviews of health
+  interventions, designed around published methodological standards
+  (PRISMA 2020, PRISMA-S, Cochrane Handbook, RoB 2, GRADE) and the RAISE
+  principle that AI assists while humans decide.
+keywords:
+  - systematic review
+  - meta-analysis
+  - evidence synthesis
+  - PRISMA
+  - large language models
