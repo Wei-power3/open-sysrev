@@ -1,0 +1,162 @@
+# open-sysrev protocol (schema_version 1)
+#
+# Fill this in before locking. Run `sysrev protocol validate` at any time to see what is
+# still missing; `sysrev protocol lock` refuses until required items are filled.
+# Comments are for guidance only: once the tool rewrites this file (lock, amend) they are
+# not kept. PRISMA-P 2015 item numbers are given in brackets.
+#
+# After locking, edit the content and then run
+#   sysrev protocol amend --what "..." --why "..."
+# Any change that is not recorded as an amendment is refused.
+
+schema_version: "1"
+
+# [1a] Title. Identify the document as a systematic review protocol.
+title: null
+# [1b] Is this an update of a previous review?
+is_update: false
+
+# [2] Registration (fill in after registering, e.g. PROSPERO CRD number).
+registration:
+  registry: PROSPERO
+  registration_id: null
+  registered_on: null
+  # Registry submission details (not part of PRISMA-P; checked by the provisional
+  # registration-readiness report, not by lock).
+  review_type: null  # e.g. intervention review
+  # Stage of review at submission. [] = none started; null = not stated yet.
+  # Values: preliminary_searches, pilot_selection, formal_screening,
+  #         data_extraction, risk_of_bias, data_analysis
+  stages_started: null
+  stages_completed: null
+
+# [3a, 3b] Authors. Mark exactly one named contact (guarantor) with contact: true.
+authors: []
+# - name: Jane Doe
+#   affiliation: Example University
+#   email: jane.doe@example.org
+#   orcid: 0000-0000-0000-0000
+#   contact: true
+#   role: Conceived the review; will screen and extract.
+
+# [5a-c] Sources of support, sponsor, and their roles.
+support:
+  funders: []
+  sponsor: null
+  role_of_funders: null
+
+competing_interests: null
+
+dates:
+  anticipated_start: null      # YYYY-MM-DD
+  anticipated_completion: null
+
+review_languages: [English]
+country: null
+keywords: []
+dissemination_plans: null
+
+# [6] Rationale, [7] Objectives / review question.
+condition: null
+rationale: null
+review_question: null
+
+# [8] PICO, study designs, setting and timing.
+pico:
+  population:
+    description: null
+    details: []
+  intervention:
+    description: null
+    details: []
+  comparator:
+    description: null
+    details: []
+  # rct, cluster_rct, crossover_rct, quasi_rct, non_randomised_controlled,
+  # controlled_before_after, interrupted_time_series, cohort, case_control, other
+  study_designs: []
+  study_designs_other: null
+  setting: null
+  timing: null
+
+# [8] Eligibility criteria. Each needs a unique id; screening cites these ids as reasons.
+# kind: include | exclude
+# domain: population, intervention, comparator, outcome, study_design, setting, timing,
+#         language, publication, other
+eligibility: []
+# - id: I1
+#   kind: include
+#   domain: population
+#   text: Adults (18 years or older) with ...
+# - id: E1
+#   kind: exclude
+#   domain: study_design
+#   text: Conference abstracts without full results.
+
+# [9] Information sources.
+# type: database, trial_register, grey_literature, reference_lists, citation_search,
+#       contact_authors, other
+information_sources: []
+# - name: MEDLINE
+#   type: database
+#   platform: PubMed
+#   coverage: inception to search date
+
+# [10] Draft search strategy for at least one database. The search stage (planned for a
+# later release) will log executed searches separately.
+search:
+  draft_database: null
+  draft_strategy: null
+  limits: []
+  peer_review: null
+
+# [11a-c] Study records.
+study_records:
+  data_management: null
+  selection_process: null
+  data_collection_process: null
+
+# [12] Data items to collect.
+data_items: []
+
+# [13] Outcomes. At least one primary outcome with an effect measure is required to lock.
+# kind: primary | secondary
+# effect_measure: risk_ratio, odds_ratio, risk_difference, mean_difference,
+#                 standardised_mean_difference, hazard_ratio, rate_ratio, other
+outcomes: []
+# - id: O1
+#   name: All-cause mortality
+#   kind: primary
+#   time_points: [12 months]
+#   effect_measure: risk_ratio
+
+# [14] Risk of bias. tool: rob2 | robins_i | other
+risk_of_bias:
+  tools: []
+  # - tool: rob2
+  #   applies_to: [rct]
+  level: null
+  process: null
+  use_in_synthesis: null
+
+# [15a-d, 16] Synthesis. Defaults follow docs/METHODOLOGY.md.
+synthesis:
+  criteria_for_pooling: null
+  model: null                  # random_effects | fixed_effect | no_meta_analysis
+  tau2_estimator: REML
+  ci_method: hartung_knapp
+  heterogeneity: null
+  subgroup_analyses: []
+  sensitivity_analyses: []
+  narrative_synthesis: null
+  meta_biases: null
+
+# [17] Certainty of evidence. List outcome ids for the Summary of Findings table.
+certainty:
+  approach: GRADE
+  outcomes: []
+  notes: null
+
+# Managed by `sysrev protocol lock` and `sysrev protocol amend`. Do not edit by hand.
+lock: null
+amendments: []

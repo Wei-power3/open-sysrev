@@ -23,7 +23,10 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Medical Science Apps.",
     "Typing :: Typed",
 ]
-dependencies = []
+dependencies = [
+    "pydantic>=2.6,<3",
+    "pyyaml>=6",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -31,6 +34,10 @@ dev = [
     "pytest-cov>=5",
     "ruff>=0.6",
     "mypy>=1.10",
+    "types-PyYAML>=6",
+]
+litellm = [
+    "litellm>=1.50",
 ]
 docs = [
     "mkdocs>=1.6",
@@ -64,6 +71,12 @@ python_version = "3.11"
 strict = true
 files = ["src", "tests"]
 mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# Optional dependency: not installed in CI; imported lazily behind our own interface.
+module = ["litellm", "litellm.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 minversion = "8.0"
@@ -73,3 +86,8 @@ addopts = ["-ra", "--strict-markers", "--strict-config"]
 [tool.coverage.run]
 source = ["open_sysrev"]
 branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

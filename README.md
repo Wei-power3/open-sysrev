@@ -2,10 +2,11 @@
 
 **Open-source, AI-assisted, human-decided systematic reviews of health interventions.**
 
-> **Status: pre-alpha (Phase 0 — scaffold).** Nothing in this repository can run a review yet.
-> This release contains the package skeleton, governance documents, the methodological
-> standards the tool will implement, and the validation plan. Every feature described below
-> as *planned* does not exist yet.
+> **Status: pre-alpha (Phase 1 — protocol, audit log, LLM adapter).** The tool cannot run a
+> review yet. What works today: creating a review folder, writing and validating a protocol,
+> locking it and recording amendments, a hash-chained audit log with verification, and a
+> provider-agnostic LLM layer (not yet used by any review stage). Search, screening,
+> extraction, appraisal, synthesis and reporting are *planned* and do not exist yet.
 
 ## What it is
 
@@ -59,7 +60,7 @@ Each phase lands as its own pull request and ends with passing tests.
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Scaffold: repository, licence, governance, CI, methodology and validation plans, ADR-0001 | **In progress (this release)** |
-| 1 | Protocol schema (versioned, hashed, deviation log), append-only audit log, provider-agnostic LLM adapter | Planned |
+| 1 | Protocol schema (versioned, hashed, amendment log), append-only audit log, provider-agnostic LLM adapter | Built (in review) |
 | 2 | Search connectors (PubMed, Europe PMC, OpenAlex, Crossref, ClinicalTrials.gov and others), deduplication, PRISMA-S search log | Planned |
 | 3 | Dual independent screening, Cohen's κ, conflict resolution, ASReview bridge, documented stopping rule; SYNERGY validation | Planned |
 | 4 | Legal full-text retrieval, quote-grounded extraction with second independent extraction; extraction validation | Planned |
@@ -75,17 +76,29 @@ Requires Python ≥ 3.11.
 git clone https://github.com/Wei-power3/open-sysrev.git
 cd open-sysrev
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev]"          # add ,litellm to install the LiteLLM backend
 sysrev --version
 pytest
 ```
 
-The only working command today is `sysrev --version` (and `--help`).
+Working commands today:
+
+```bash
+sysrev init my-review --title "..."   # review folder: protocol template, audit log, manifest
+sysrev protocol validate --dir my-review
+sysrev protocol lock --dir my-review
+sysrev protocol amend --dir my-review --what "..." --why "..."
+sysrev protocol export --dir my-review -o prospero.md
+sysrev audit verify --dir my-review
+```
+
+See the [protocol and audit user guide](docs/user-guide/protocol-and-audit.md).
 
 ## Documentation
 
 - [Methodology](docs/METHODOLOGY.md): the standard behind each stage, with full references
 - [Architecture](docs/ARCHITECTURE.md)
+- [User guide: protocol and audit log](docs/user-guide/protocol-and-audit.md)
 - [AI use and limitations](docs/AI_USE_AND_LIMITATIONS.md)
 - [Validation plan](docs/VALIDATION.md)
 - [Architecture decision records](docs/adr/)

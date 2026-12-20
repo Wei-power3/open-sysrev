@@ -1,7 +1,10 @@
 # AI use and limitations
 
-> **Status:** Phase 0. No AI functionality exists yet. This page states the rules that AI
-> features must follow when they are added, and the known limitations users should expect.
+> **Status:** Phase 1. The LLM *infrastructure* exists (provider-agnostic adapter, versioned
+> prompts, response cache, audit logging of every call; see [ADR-0003](adr/0003-llm-adapter.md)),
+> but no review stage uses an LLM yet, and no AI feature has been validated. This page states
+> the rules that AI features must follow when they are added, and the known limitations users
+> should expect.
 
 ## Principles
 

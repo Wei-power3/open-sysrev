@@ -8,10 +8,14 @@ nav:
   - Home: index.md
   - Methodology: METHODOLOGY.md
   - Architecture: ARCHITECTURE.md
+  - User guide:
+      - Protocol and audit log: user-guide/protocol-and-audit.md
   - AI use and limitations: AI_USE_AND_LIMITATIONS.md
   - Validation: VALIDATION.md
   - Decisions:
       - "ADR-0001: Principles": adr/0001-principles.md
+      - "ADR-0002: Hash-chained audit log": adr/0002-audit-hash-chain.md
+      - "ADR-0003: LLM adapter": adr/0003-llm-adapter.md
 markdown_extensions:
   - tables
   - toc:

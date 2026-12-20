@@ -14,3 +14,6 @@ htmlcov/
 .ruff_cache/
 .DS_Store
 .env
+
+# Review-folder LLM response caches (may hold copyrighted text)
+llm_cache/
