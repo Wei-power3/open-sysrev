@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, Field
 
-from open_sysrev.audit import AuditLog
+from open_sysrev.audit import AuditLog, hash_value
 from open_sysrev.llm import (
     DEFAULT_MODEL,
     FakeProvider,
@@ -297,7 +297,10 @@ def test_provider_error_is_logged_and_raised(registry: PromptRegistry, audit: Au
         client.complete(registry.get("screening.title_abstract"), INPUTS, stage="screening")
     events = list(audit.events())
     assert [e.action for e in events] == ["llm.error"]
-    assert "no scripted replies" in events[0].details["error"]
+    assert events[0].details["error_type"] == "ProviderError"
+    assert events[0].details["error_message_hash"] == hash_value(
+        "FakeProvider has no scripted replies left"
+    )
 
 
 def test_default_model_and_params(

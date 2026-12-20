@@ -26,7 +26,9 @@ All notable changes to this project are documented here. The format follows
   - QC review fixes (PR #2): credentials redacted from the audit log, cache and error text;
     cache entries no longer store prompt messages, are namespaced by provider and endpoint,
     and are replayed only when the audit log recorded the same response hash; every
-    provider failure and cache-write failure is logged; `sysrev init` git-ignores
+    provider failure and cache-write failure is logged (type, HTTP status and message hash,
+    never the message text); the response hash covers the whole response, not just its
+    text; `sysrev init` git-ignores
     `llm_cache/`. The lock gate now requires every non-conditional PRISMA-P item from 6 to
     17; a separate, provisional PROSPERO registration-readiness check (stage of review,
     review type, dates, contact e-mail; unverified against the 2025 form) is reported by

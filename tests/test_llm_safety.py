@@ -96,23 +96,35 @@ def test_success_and_retry_paths_persist_no_secret_or_abstract(
     assert calls[0].details["params"]["api_key"] == REDACTED
 
 
-def test_error_path_sanitises_provider_message(prompt: Prompt, tmp_path: Path, clock: Any) -> None:
+class _HTTPError(Exception):
+    status_code = 429
+
+
+def test_error_text_is_never_persisted(prompt: Prompt, tmp_path: Path, clock: Any) -> None:
+    """An error echoing the request text and a fake key leaves neither on disk."""
     audit = AuditLog(tmp_path / "audit.jsonl", clock=clock)
     audit.create()
+    cache_dir = tmp_path / "cache"
+    fake_key = "plainkey-NOT-SHAPED-LIKE-A-KEY-42"  # not caught by any secret pattern
 
     def leaky(request: LLMRequest) -> str:
-        raise ProviderError(f"bad key {SECRET}, header Bearer {TOKEN}, prompt {ABSTRACT}" * 20)
+        echoed = " ".join(m.content for m in request.messages)
+        message = f"rejected request {echoed} with key {fake_key}"
+        raise ProviderError(message) from _HTTPError(message)
 
-    client = LLMClient(FakeProvider(leaky), audit, model="test/m")
+    client = LLMClient(FakeProvider(leaky), audit, cache=ResponseCache(cache_dir), model="m")
     with pytest.raises(ProviderError):
         client.complete(prompt, INPUTS_WITH_ABSTRACT, stage="screening", params=SECRET_PARAMS)
     (event,) = list(audit.events())
-    assert event.action == "llm.error"
-    written = audit.path.read_text(encoding="utf-8")
+    written = _all_text(audit.path, *([cache_dir] if cache_dir.exists() else []))
+    assert "ABSTRACT-SENTINEL" not in written
+    assert fake_key not in written
     assert SECRET not in written
-    assert TOKEN not in written
-    assert len(event.details["error"]) < 600
+    assert event.action == "llm.error"
     assert event.details["error_type"] == "ProviderError"
+    assert event.details["error_cause_type"] == "_HTTPError"
+    assert event.details["error_status"] == 429
+    assert "error" not in event.details
 
 
 def test_litellm_error_text_is_sanitised(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -264,5 +276,43 @@ def test_failed_cache_write_still_audits_the_call(
     assert result.text == "paid for"
     (event,) = list(audit.events())
     assert event.action == "llm.call"
-    assert "disk full" in event.details["cache_error"]
+    assert event.details["cache_error"]["error_type"] == "OSError"
+    assert "disk full" not in json.dumps(event.details)
     assert event.outputs_hash == result.response.response_hash()
+
+
+@pytest.mark.parametrize(
+    "field_update",
+    [{"model": "other/model"}, {"input_tokens": 1}, {"output_tokens": 999}, {"finish_reason": "x"}],
+)
+def test_edited_response_metadata_is_rejected(
+    prompt: Prompt, tmp_path: Path, clock: Any, field_update: dict[str, Any]
+) -> None:
+    audit = AuditLog(tmp_path / "audit.jsonl", clock=clock)
+    audit.create()
+    cache = ResponseCache(tmp_path / "cache")
+    key = (
+        LLMClient(FakeProvider(["same text"]), audit, cache=cache, model="m")
+        .complete(prompt, INPUTS, stage="screening")
+        .cache_key
+    )
+    path = _entry(cache, key)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    forged = LLMResponse(**{**data["response"], **field_update})  # text unchanged
+    data["response"] = forged.model_dump(mode="json")
+    data["response_hash"] = forged.response_hash()  # self-consistent forgery
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    provider = FakeProvider(["same text"])
+    result = LLMClient(provider, audit, cache=cache, model="m").complete(
+        prompt, INPUTS, stage="screening"
+    )
+    assert not result.cache_hit
+    assert provider.calls == 1
+    assert [e.action for e in audit.events()].count("llm.cache_rejected") == 1
+
+
+def test_response_hash_covers_every_field() -> None:
+    base = LLMResponse(text="t", model="m", input_tokens=1, output_tokens=2, finish_reason="stop")
+    for update in ({"text": "u"}, {"model": "n"}, {"input_tokens": 3}, {"finish_reason": "x"}):
+        assert base.model_copy(update=update).response_hash() != base.response_hash()

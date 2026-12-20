@@ -48,8 +48,12 @@ class LLMResponse(BaseModel):
     finish_reason: str | None = None
 
     def response_hash(self) -> str:
-        """Hash of the response text: what downstream decisions depend on."""
-        return hash_value(self.text)
+        """Hash of the whole canonical response: text, model, token counts, finish reason.
+
+        Covering every stored field means a cache entry whose metadata was edited no
+        longer matches the hash the audit log recorded for it.
+        """
+        return hash_value(self.model_dump(mode="json"))
 
 
 class ProviderError(Exception):

@@ -3,8 +3,10 @@
 Every call, whether answered by the provider or from the cache, writes one ``llm.call``
 event to the audit log with the model id, prompt id/version/hash, parameters (secrets
 redacted), token counts and the response hash. A provider failure of any kind writes an
-``llm.error`` event (exception type and a sanitised, truncated message) before it is
-re-raised. Response bodies are stored in the cache, not in the audit log; a cache entry
+``llm.error`` event (exception type, HTTP status if the exception carries one, and the
+hash of the message) before it is re-raised; the message itself is never written,
+because it can echo request text. Response bodies are stored in the cache, not in the
+audit log; a cache entry
 is replayed only if the audit log recorded the same response hash for its key, otherwise
 an ``llm.cache_rejected`` event is written and the provider is called again. A failed
 cache write does not lose the call: it is still logged, with ``cache_error``.
@@ -25,7 +27,7 @@ from open_sysrev.audit.hashing import hash_value
 from open_sysrev.audit.log import AuditEvent, AuditLog, Stage, ai_actor
 from open_sysrev.llm.cache import ResponseCache, cache_key
 from open_sysrev.llm.prompts import Prompt
-from open_sysrev.llm.redact import redact_params, sanitize_text, secret_values
+from open_sysrev.llm.redact import redact_params
 from open_sysrev.llm.types import LLMRequest, LLMResponse, Message, Provider
 
 #: Tested default. LiteLLM ``provider/model`` form; override per call, per client, or with
@@ -211,7 +213,6 @@ class LLMClient:
         # Everything written down (key, hashes, audit details, cache) uses the redacted
         # copy; only the provider sees the real parameters.
         recorded = request.model_copy(update={"params": redact_params(merged)})
-        secrets = secret_values(merged)
         key = cache_key(recorded, prompt, inputs, self.provider_namespace)
         actor = ai_actor(request.model)
         inputs_hash = recorded.request_hash()
@@ -260,11 +261,7 @@ class LLMClient:
                     stage=stage,
                     action="llm.error",
                     inputs_hash=inputs_hash,
-                    details={
-                        **details,
-                        "error_type": type(exc).__name__,
-                        "error": sanitize_text(str(exc), secrets),
-                    },
+                    details={**details, **_error_details(exc)},
                 )
                 raise
             if self.cache is not None:
@@ -273,7 +270,7 @@ class LLMClient:
                         key, recorded, response, provider=self.provider_namespace, prompt=prompt
                     )
                 except Exception as exc:  # the response is paid for: audit it regardless
-                    extra["cache_error"] = sanitize_text(f"{type(exc).__name__}: {exc}", secrets)
+                    extra["cache_error"] = _error_details(exc)
 
         event = self.audit.append(
             actor=actor,
@@ -294,6 +291,31 @@ class LLMClient:
         )
         self._recorded[key] = response.response_hash()
         return LLMResult(response=response, cache_hit=hit, cache_key=key, event=event)
+
+
+_STATUS_ATTRS = ("status_code", "status", "http_status")
+
+
+def _error_details(exc: BaseException) -> dict[str, Any]:
+    """What is recorded about a failure: never the message text, which can echo the
+    request (abstracts, credentials). Its hash lets a team match a log entry to an error
+    they kept elsewhere."""
+    status: int | None = None
+    for candidate in (exc, exc.__cause__):
+        for attr in _STATUS_ATTRS:
+            value = getattr(candidate, attr, None)
+            if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+                status = value
+                break
+        if status is not None:
+            break
+    cause = exc.__cause__
+    return {
+        "error_type": type(exc).__name__,
+        "error_cause_type": type(cause).__name__ if cause is not None else None,
+        "error_status": status,
+        "error_message_hash": hash_value(str(exc)),
+    }
 
 
 _FENCE = re.compile(r"^```[a-zA-Z0-9_-]*\s*\n(.*?)\n?```\s*$", re.DOTALL)

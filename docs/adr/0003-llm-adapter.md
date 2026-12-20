@@ -43,14 +43,17 @@ without network access or API keys.
    edited (a new version is created), and `check_hashes` detects violations.
 7. **Every call is audited** (`llm.call`, also on cache hits) with actor `ai:<model>`, prompt
    id/version/hash, parameters, token counts, request and response hashes. A provider failure
-   of any exception type logs `llm.error` (exception type and a sanitised message truncated
-   to 500 characters) before it is re-raised. If writing the cache fails after a successful
-   call, the call is still logged, with `cache_error`.
+   of any exception type logs `llm.error` before it is re-raised. It records the exception
+   type, the HTTP status if the exception carries one, and the SHA-256 of the message, never
+   the message itself, because provider errors can echo request text (abstracts,
+   credentials). If writing the cache fails after a successful call, the call is still
+   logged, with `cache_error` recorded the same way. The response hash covers the whole
+   canonical response (text, model, token counts, finish reason), so editing any stored
+   field of a cache entry makes it disagree with the audit log.
    **Credentials are never written down.** They belong in the provider's environment. If one
    is passed as a parameter anyway (`api_key`, an `Authorization` header, a token), the
    provider still receives it, but the audit log, cache entries, cache keys and hashes see
-   `[REDACTED]`, and known secret values and credential-shaped strings are scrubbed from
-   error text.
+   `[REDACTED]`.
 8. **Structured output by schema-in-prompt plus validation**, not provider-native modes: the
    pydantic model's JSON Schema is appended to the prompt, the reply is validated, and the
    validation errors are fed back for a bounded number of retries (default 2, cap 5). Each
