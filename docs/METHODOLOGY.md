@@ -2,8 +2,8 @@
 
 This document states the methodological standard that each stage of `open-sysrev` will
 implement, and what the tool will do to meet it. **Everything in the "What the tool will do"
-column is planned, except the protocol stage, which was built in Phase 1 (details in the
-stage section below).** The standards are the contract:
+column is planned, except the protocol stage (built in Phase 1) and the search stage (built
+in Phase 2); the stage sections below say exactly what is built.** The standards are the contract:
 code that cannot meet them will not be merged.
 
 Scope for v1: systematic reviews of the effects of health and clinical interventions,
@@ -18,7 +18,7 @@ that could not be fully verified is marked **(unverified)**.
 | Stage | Standard(s) | What the tool will do (planned) |
 |---|---|---|
 | Protocol | PRISMA-P 2015 [1, 2]; PROSPERO registration fields; PICO framing [H ch. 3] | Versioned YAML protocol validated against a schema; content hash at lock; every change after lock recorded as a dated, justified deviation; PRISMA-P checklist and a PROSPERO-style export that reports which fields are filled or missing |
-| Search | PRISMA-S [3]; PRESS 2015 [4]; Cochrane Handbook ch. 4 [H] | Multi-database search with exact strings, platforms, dates and hit counts logged; per-database query translation; PRESS self-check report for human peer review; auditable deduplication |
+| Search | PRISMA-S [3]; PRESS 2015 [4]; Cochrane Handbook ch. 4 [H, H4] | **Built:** multi-database search with exact strings, platforms, dates and hit counts logged; import of exports from other platforms; syntax checks and a PRESS worksheet for human peer review; PRISMA-S report; auditable, reversible deduplication. No automatic query translation |
 | Screening | Dual independent screening [H ch. 4; 5]; Cohen's κ [6]; stopping rules for prioritised screening [7, 8] | Two independent reviewers per record (human + human, human + AI, or AI + AI for piloting only); blinded until both decide; κ and percentage agreement reported; conflict queue resolved by a human; exclusion reasons required at full text; optional ASReview active learning with a pre-specified stopping rule (e.g. SAFE) |
 | Full text | Legal access only | Open-access retrieval (Unpaywall, PubMed Central, Europe PMC); manual upload otherwise; file hashes and provenance logged |
 | Extraction | Cochrane Handbook ch. 5 [H] | Extraction forms generated from the protocol; every extracted value carries a verbatim quote and page/location; second independent extraction with discrepancy report; human adjudication |
@@ -52,28 +52,53 @@ selective reporting and data-driven changes to methods.
   checklist calls this "amendments"; a later departure from the protocol *during* the review
   is often called a deviation. Both are recorded the same way.)
 - PROSPERO-style Markdown export listing which fields are filled or missing, with a separate,
-  provisional registration-readiness check. Field names and mandatory fields follow the
-  pre-2025 PROSPERO form and have not been verified against the 2025 revision. The tool does
+  provisional registration-readiness check. Since Phase 2 the field names and sections follow
+  the 2025 PROSPERO record layout (the new system went live on 24 February 2025 [P1]),
+  checked against a public 2025 record [P2] on 2026-12-20. Which fields the 2025 form makes
+  mandatory could not be verified, because the form is only visible after login, so every
+  field the tool can fill is checked (**unverified**). Under the 2025 system a named
+  guarantor must approve the record and all team members must confirm it [P3]. The tool does
   not submit to PROSPERO. **Planned:** carrying amendments into the final report (Phase 6).
 
 ### 2. Search
 
 **Standards.** PRISMA-S is a 16-item extension for reporting literature searches [3]. PRESS 2015
-is the evidence-based checklist for peer review of electronic search strategies [4]. The
-Cochrane Handbook chapter 4 sets out sources and methods for searching and selecting studies [H].
+is the evidence-based checklist for peer review of electronic search strategies, built on six
+elements: translation of the research question; Boolean and proximity operators; subject
+headings; text word search; spelling, syntax and line numbers; and limits and filters [4].
+The Cochrane Handbook chapter 4 sets out sources and methods for searching and selecting
+studies, and says that all search strategies should be peer reviewed before they are run
+(section 4.2.2) [H4].
 
-**Planned implementation.**
-- Connectors for bibliographic databases and registers with public APIs (e.g. PubMed via
-  NCBI E-utilities, Europe PMC, OpenAlex, Crossref, ClinicalTrials.gov). Databases without an
-  open API (e.g. Embase, CENTRAL via commercial platforms) are supported by importing exported
-  result files, with the export recorded.
-- For every search: database, platform/interface, full search string as run, date run, limits
-  and filters, and number of records returned are written to the audit log (PRISMA-S items).
-- Per-database query translation is proposed, never silently applied; the human searcher
-  approves each translation.
-- A PRESS self-check report structured on the PRESS 2015 elements, intended to *support* (not
-  replace) peer review by a second information specialist.
-- Deduplication with every merge decision recorded and reversible.
+**Implementation (built in Phase 2).** See the
+[search and deduplication guide](user-guide/search-and-dedup.md).
+- Search strategies are part of the locked protocol: one per database, in that database's
+  syntax. Every search refuses to run against an unlocked protocol and records the protocol
+  hash.
+- API connectors: PubMed (NCBI E-utilities, within NCBI's published rate limits), Europe PMC,
+  OpenAlex, Semantic Scholar, Crossref and ClinicalTrials.gov (API v2). Databases without an
+  open API (e.g. Embase, CENTRAL, CINAHL, Web of Science, Scopus) are supported by importing
+  RIS, MEDLINE/NBIB or CSV exports, recorded like an API search (database, date, export
+  date, file hash, count).
+- For every search: database, platform, full search string as run, parameters, date, limits
+  and filters, reported and retrieved counts, and hashes of the records and raw responses are
+  written to the audit log. A search that retrieves fewer records than the database reported
+  is refused unless the user accepts it, and is then marked incomplete.
+- **No automatic query translation.** Translating a strategy between databases needs a
+  searcher's judgement; each translation is written by a person as its own strategy. The tool
+  offers syntax checks only.
+- A PRESS 2015 worksheet for a second searcher, with automated syntax notes attached. The
+  tool never marks a search as peer reviewed; a person declares it (PRISMA-S item 14).
+- A PRISMA-S report: each of the 16 items is met, unmet or not applicable. Items that depend
+  on work outside the tool, or on a justification, are unmet until a person declares them.
+- Rule-based, deterministic deduplication. Only strong evidence merges records
+  automatically; uncertain pairs go to a human review queue; every merge records its rule and
+  reason; human decisions are audit events and reversible. Rationale and defaults:
+  [ADR-0004](adr/0004-deduplication.md). The defaults have not yet been validated on a
+  labelled dataset.
+
+**Planned.** Linking several reports (e.g. a trial registration and its publications) to one
+study; search updates that show only new records; validation of deduplication.
 
 ### 3. Screening (title/abstract and full text)
 
@@ -196,6 +221,13 @@ fully confirmed.
   non-randomised studies). *Version and editors verified; chapter 10 title verified; other
   chapter numbers/topics given from the Handbook's v6 structure and not individually
   re-checked against v6.5.1 (partly unverified).*
+- **[H4]** Lefebvre C, Glanville J, Briscoe S, Featherstone R, Littlewood A, Metzendorf M-I,
+  Noel-Storr A, Paynter R, Rader T, Thomas J, Wieland LS. Chapter 4: Searching for and
+  selecting studies. In: Higgins JPT, Thomas J, Chandler J, Cumpston M, Li T, Page MJ, Welch
+  VA (editors). *Cochrane Handbook for Systematic Reviews of Interventions*. Version 6.5.1.
+  Cochrane, 2025 (chapter last updated March 2025).
+  https://www.cochrane.org/authors/handbooks-and-manuals/handbook/current/chapter-04
+  *(Authors, title, version and section 4.2.2 checked on the Cochrane page, 2026-12-20.)*
 - **[1]** Moher D, Shamseer L, Clarke M, Ghersi D, Liberati A, Petticrew M, Shekelle P,
   Stewart LA; PRISMA-P Group. Preferred reporting items for systematic review and meta-analysis
   protocols (PRISMA-P) 2015 statement. *Syst Rev*. 2015;4:1. doi:10.1186/2046-4053-4-1
@@ -274,3 +306,11 @@ fully confirmed.
   synthesis tools. Open Science Framework. doi:10.17605/OSF.IO/FWAUD. *Reference details taken
   from the reference list of [23]; the OSF record itself and the current version number were
   not opened (partly unverified). RAISE is a living guidance; the latest version applies.*
+- **[P1]** PROSPERO. Frequently asked questions (new PROSPERO system launched 24 February
+  2025). Centre for Reviews and Dissemination, University of York.
+  https://www.crd.york.ac.uk/PROSPERO/faq *(accessed 2026-12-20)*
+- **[P2]** PROSPERO record CRD420251121029 (a public record created in the 2025 system, used
+  only to read the field headings). https://www.crd.york.ac.uk/PROSPERO/view/CRD420251121029
+  *(accessed 2026-12-20)*
+- **[P3]** PROSPERO. How to register a review. https://www.crd.york.ac.uk/PROSPERO/help/register
+  *(accessed 2026-12-20)*

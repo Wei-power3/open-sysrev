@@ -102,13 +102,30 @@ information_sources: []
 #   platform: PubMed
 #   coverage: inception to search date
 
-# [10] Draft search strategy for at least one database. The search stage (planned for a
-# later release) will log executed searches separately.
+# [10] Draft search strategy for at least one database (enough for PRISMA-P), and the
+# final strategy for every database in `strategies`. Each strategy's query is run exactly
+# as written: open-sysrev does not translate between databases. Set `connector` to run it
+# with `sysrev search run <id>`; leave it out for databases searched on their own platform
+# (Embase, CENTRAL, CINAHL, ...) and import the exported file with
+# `sysrev search import <file> --strategy <id>`.
+# connector: pubmed, europepmc, openalex, semanticscholar, crossref, clinicaltrials
 search:
   draft_database: null
   draft_strategy: null
   limits: []
   peer_review: null
+  strategies: []
+  # - id: pubmed
+  #   database: MEDLINE
+  #   interface: PubMed
+  #   connector: pubmed
+  #   query: '"osteoarthritis, knee"[mh] AND exercise[tiab]'
+  #   limits: [English language]
+  #   filters: [Cochrane Highly Sensitive Search Strategy for RCTs, PubMed format]
+  # - id: embase
+  #   database: Embase
+  #   interface: Embase.com
+  #   query: "'knee osteoarthritis'/exp AND 'exercise'/exp"
 
 # [11a-c] Study records.
 study_records:

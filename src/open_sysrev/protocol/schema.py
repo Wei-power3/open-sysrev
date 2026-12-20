@@ -210,17 +210,71 @@ class InformationSource(_Model):
     notes: str | None = None
 
 
-class SearchStrategy(_Model):
-    """PRISMA-P 10. Placeholder until the search stage (Phase 2) is built.
+class ApiConnector(StrEnum):
+    """Databases open-sysrev can search directly through a public API (Phase 2)."""
 
-    Record a draft strategy for at least one database here; executed searches will be
-    logged separately by the search stage.
+    PUBMED = "pubmed"
+    EUROPEPMC = "europepmc"
+    OPENALEX = "openalex"
+    SEMANTICSCHOLAR = "semanticscholar"
+    CROSSREF = "crossref"
+    CLINICALTRIALS = "clinicaltrials"
+
+
+class DatabaseStrategy(_Model):
+    """One database's search exactly as it will be run (PRISMA-S items 1, 8-10).
+
+    ``query`` is sent unchanged. open-sysrev does not translate a strategy between
+    databases: write one entry per database. If ``connector`` is set, ``sysrev search
+    run`` can execute it; otherwise the searcher runs it on the database's own interface
+    and imports the exported results (``sysrev search import --strategy <id>``).
+    """
+
+    id: Identifier
+    database: Text = Field(description="Database or register, e.g. 'MEDLINE', 'Embase'.")
+    interface: str | None = Field(default=None, description="Platform, e.g. 'Ovid', 'PubMed'.")
+    connector: ApiConnector | None = Field(
+        default=None, description="Set to run the search through open-sysrev's API connector."
+    )
+    query: Text = Field(description="The full search string, exactly as it will be run.")
+    parameters: dict[str, str] = Field(
+        default_factory=dict,
+        description="Extra API parameters for the connector, e.g. OpenAlex 'filter'.",
+    )
+    limits: list[Text] = Field(
+        default_factory=list, description="PRISMA-S 9: date, language or other limits."
+    )
+    filters: list[Text] = Field(
+        default_factory=list,
+        description="PRISMA-S 10: published search filters used, with citation.",
+    )
+    notes: str | None = None
+
+
+class SearchStrategy(_Model):
+    """PRISMA-P 10 (draft strategy) and the per-database strategies that will be run.
+
+    ``draft_database``/``draft_strategy`` satisfy PRISMA-P item 10 on their own.
+    ``strategies`` holds the final search string for every database; each executed or
+    imported search is logged separately by the search stage.
     """
 
     draft_database: str | None = None
     draft_strategy: str | None = None
     limits: list[Text] = Field(default_factory=list, description="Date, language, other limits.")
     peer_review: str | None = Field(default=None, description="e.g. PRESS 2015 peer review.")
+    strategies: list[DatabaseStrategy] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> SearchStrategy:
+        ids = [s.id for s in self.strategies]
+        duplicates = sorted({i for i in ids if ids.count(i) > 1})
+        if duplicates:
+            raise ValueError(f"search.strategies: duplicate id(s) {', '.join(duplicates)}")
+        return self
+
+    def strategy(self, strategy_id: str) -> DatabaseStrategy | None:
+        return next((s for s in self.strategies if s.id == strategy_id), None)
 
 
 # --- Data (PRISMA-P 11-13) -----------------------------------------------------------
@@ -424,8 +478,15 @@ class Protocol(_Model):
     # -- hashing ----------------------------------------------------------------------
 
     def content(self) -> dict[str, Any]:
-        """The scientific content: everything except the lock and amendment records."""
-        return self.model_dump(mode="json", exclude={"lock", "amendments"})
+        """The scientific content: everything except the lock and amendment records.
+
+        ``search.strategies`` (added in Phase 2) is left out while it is empty, so a
+        protocol locked before that field existed keeps the same content hash.
+        """
+        data = self.model_dump(mode="json", exclude={"lock", "amendments"})
+        if not data["search"]["strategies"]:
+            del data["search"]["strategies"]
+        return data
 
     def content_hash(self) -> str:
         """SHA-256 of the canonical JSON of :meth:`content`.

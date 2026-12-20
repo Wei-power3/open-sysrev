@@ -125,17 +125,23 @@ sysrev protocol export --dir my-review                 # print to the terminal
 sysrev protocol export --dir my-review -o prospero.md  # write a file (logged in the audit log)
 ```
 
-The Markdown lists each PROSPERO registration field with its content, a table of which
-fields are **filled** or **missing**, a **registration readiness** section, the PRISMA-P
+The Markdown lists each PROSPERO registration field with its content, grouped in the
+sections of the 2025 PROSPERO form, a table of which fields are **filled**, **missing** or
+completed **on the PROSPERO form** itself (e.g. peer review, MeSH terms), a **registration readiness** section, the PRISMA-P
 items still missing, and the amendment history. It is a drafting aid only: open-sysrev does
 not submit to PROSPERO.
 
 Registration readiness is reported separately from lock readiness: a protocol can be ready
 to lock but not to register (for example, without a contact e-mail, dates, or the stage of
 review at submission under `registration.stages_started`), and the other way round. The
-registration check is **provisional**: field names and mandatory fields follow the pre-2025
-PROSPERO form and have not been verified against the 2025 revision, so compare with the live
-form before submitting. It also warns if `data_extraction` is listed as started.
+registration check is **provisional**: field names follow the 2025 PROSPERO record layout
+(checked against a public 2025 record on 2026-12-20), but which fields the 2025 form makes
+mandatory could not be verified (the form is only visible after login), so every field the
+tool can fill is checked. Compare with the live form before submitting. Under the 2025
+system a named guarantor must approve the record and all team members must confirm it. The
+stage-of-review list in the 2025 form differs from the one in the protocol schema (see the
+export's note). The check also warns if `data_extraction` is listed as started; that rule
+comes from the pre-2025 form and is not confirmed for the 2025 system.
 
 ## 6. Verify the audit log
 

@@ -292,17 +292,23 @@ def test_diff_paths() -> None:
 def test_export_marks_filled_and_missing_fields(complete_data: dict[str, Any]) -> None:
     text = export_prospero_markdown(parse_protocol(complete_data))
     assert text.startswith("# PROSPERO registration draft: Exercise therapy")
-    assert "| Review title | Filled |" in text
-    assert "| Dissemination plans | **Missing** |" in text
+    assert "| Review title and basic details | Review title | Filled |" in text
+    assert "| Searching and screening | Search date restrictions | **Missing** |" in text
+    assert (
+        "| Review affiliation, funding and peer review | Peer review | On the PROSPERO form |"
+        in text
+    )
     assert (
         "- **O1: Pain** (time points: 12 weeks; effect measure: standardised mean difference)"
         in text
     )
-    assert "- **I1** (include, population): Adults with knee OA" in text
+    assert "Included:\n- I1: Adults with knee OA" in text
+    assert "Excluded:\n- E1: Non-randomised" in text
+    assert "Jane Doe (jane.doe@example.org) (review guarantor and contact)" in text
     assert "Model: random effects (τ²: REML; CI: hartung_knapp)." in text
     assert "RoB 2 for rct" in text
     assert "Jane Doe, Example University (named contact)" in text
-    assert "Dissemination plans (PROSPERO; `dissemination_plans`; recommended)" in text
+    assert "Dissemination plans (registration; `dissemination_plans`; recommended)" in text
     assert "draft (not locked), version 0" in text
 
 
@@ -343,7 +349,7 @@ def test_export_lists_amendments(complete_data: dict[str, Any]) -> None:
     assert "ROBINS-I (V2)" in text
     assert "- Custom tool" in text
     assert "rct, other (stepped wedge)" in text
-    assert "Limits: English" in text
+    assert "#### Search date restrictions\n\nEnglish" in text
     assert "- Sensitivity: Low risk of bias only" in text
     assert "Sponsor: Uni" in text
     assert "- Kellgren-Lawrence ≥ 2" in text
@@ -391,16 +397,17 @@ def test_registration_readiness_is_separate_and_provisional(
     report = check_completeness(protocol)
     assert report.ready_to_lock  # registration fields do not gate the lock
     assert not report.ready_for_registration
-    assert {i.prospero for i in report.missing_for_registration} == {
-        "Named contact email",
-        "Anticipated or actual start date",
+    assert {i.label for i in report.missing_for_registration} == {
+        "Contact e-mail",
+        "Anticipated start date",
         "Anticipated completion date",
-        "Stage of review at time of submission",
+        "Stage of review at submission",
     }
     text = export_prospero_markdown(protocol)
-    assert "not verified against the 2025" in text
+    assert "which fields the 2025 form makes mandatory is not verified" in text
     assert "## Registration readiness (provisional)" in text
-    assert "- Missing: Named contact email" in text
+    assert "- Missing: Named contact (`authors[].email`)" in text
+    assert "- Missing: Review timeline (`dates.anticipated_start`)" in text
     assert "Lock readiness (open-sysrev's PRISMA-P gate): ready" in text
 
 
@@ -426,4 +433,4 @@ def test_review_type_is_not_invented(complete_data: dict[str, Any]) -> None:
     del complete_data["registration"]["review_type"]
     text = export_prospero_markdown(parse_protocol(complete_data))
     assert "Intervention review; systematic review" not in text
-    assert "| Type and method of review | **Missing** |" in text
+    assert "| Type and method of review |" not in text  # not a field of the 2025 record

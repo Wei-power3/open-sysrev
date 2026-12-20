@@ -2,11 +2,14 @@
 
 **Open-source, AI-assisted, human-decided systematic reviews of health interventions.**
 
-> **Status: pre-alpha (Phase 1 — protocol, audit log, LLM adapter).** The tool cannot run a
-> review yet. What works today: creating a review folder, writing and validating a protocol,
-> locking it and recording amendments, a hash-chained audit log with verification, and a
-> provider-agnostic LLM layer (not yet used by any review stage). Search, screening,
-> extraction, appraisal, synthesis and reporting are *planned* and do not exist yet.
+> **Status: pre-alpha (Phase 2 — search).** The tool cannot run a whole review yet. What
+> works today: creating a review folder, writing and validating a protocol, locking it and
+> recording amendments, a hash-chained audit log with verification, a provider-agnostic LLM
+> layer (not yet used by any review stage), and the search stage: API searches (PubMed,
+> Europe PMC, OpenAlex, Semantic Scholar, Crossref, ClinicalTrials.gov), imports of RIS,
+> MEDLINE and CSV exports, a PRISMA-S search log and report, a PRESS worksheet, and
+> deduplication with a human review queue. Screening, extraction, appraisal, synthesis and
+> reporting are *planned* and do not exist yet.
 
 ## What it is
 
@@ -61,7 +64,7 @@ Each phase lands as its own pull request and ends with passing tests.
 |---|---|---|
 | 0 | Scaffold: repository, licence, governance, CI, methodology and validation plans, ADR-0001 | **In progress (this release)** |
 | 1 | Protocol schema (versioned, hashed, amendment log), append-only audit log, provider-agnostic LLM adapter | Built (in review) |
-| 2 | Search connectors (PubMed, Europe PMC, OpenAlex, Crossref, ClinicalTrials.gov and others), deduplication, PRISMA-S search log | Planned |
+| 2 | Search connectors (PubMed, Europe PMC, OpenAlex, Semantic Scholar, Crossref, ClinicalTrials.gov), export import, deduplication, PRISMA-S search log, PRESS worksheet | Built (in review) |
 | 3 | Dual independent screening, Cohen's κ, conflict resolution, ASReview bridge, documented stopping rule; SYNERGY validation | Planned |
 | 4 | Legal full-text retrieval, quote-grounded extraction with second independent extraction; extraction validation | Planned |
 | 5 | Risk of bias (RoB 2, ROBINS-I), meta-analysis (REML + Hartung-Knapp), SWiM, GRADE | Planned |

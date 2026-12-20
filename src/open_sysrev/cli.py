@@ -1,13 +1,15 @@
 """Command-line entry point for ``sysrev``.
 
-Implemented commands (Phase 1)::
+Implemented commands (Phases 1-2)::
 
     sysrev init <dir>
     sysrev protocol validate | lock | amend | export
     sysrev audit verify
+    sysrev search run | import | log | check | press | prisma-s | declare
+    sysrev dedup run | review
 
-Later pipeline stages (search, screen, extract, appraise, synthesize, report) are planned
-and deliberately not stubbed, so the CLI never advertises a feature that does not exist.
+Later pipeline stages (screen, extract, appraise, synthesize, report) are planned and
+deliberately not stubbed, so the CLI never advertises a feature that does not exist.
 
 Exit codes: 0 success, 1 the review data failed a check or an action was refused,
 2 usage error.
@@ -31,8 +33,16 @@ from open_sysrev.protocol import (
 )
 from open_sysrev.protocol.completeness import REGISTRATION_CAVEAT
 from open_sysrev.review_folder import ReviewFolder, ReviewFolderError
+from open_sysrev.search.cli import ERRORS as SEARCH_ERRORS
+from open_sysrev.search.cli import add_search_commands
 
 ACTOR_ENV = "SYSREV_ACTOR"
+_ERRORS: tuple[type[Exception], ...] = (
+    ProtocolError,
+    ReviewFolderError,
+    AuditError,
+    *SEARCH_ERRORS,
+)
 
 
 def _default_actor() -> str:
@@ -44,7 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="sysrev",
         description=(
             "open-sysrev: AI-assisted, human-decided systematic reviews (pre-alpha). "
-            "Protocol and audit commands work; later pipeline stages are not built yet "
+            "Protocol, audit, search and deduplication commands work; later pipeline "
+            "stages are not built yet "
             "(see the roadmap in README.md)."
         ),
     )
@@ -111,6 +122,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="hash of the last event recorded elsewhere; detects removed trailing events",
     )
     p_verify.set_defaults(func=_cmd_verify)
+
+    add_search_commands(sub, common, who)
     return parser
 
 
@@ -130,7 +143,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("the CLI records human actions; 'ai:' actor ids are reserved")
     try:
         code: int = func(args)
-    except (ProtocolError, ReviewFolderError, AuditError) as exc:
+    except _ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return code

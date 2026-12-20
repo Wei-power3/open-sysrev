@@ -2,9 +2,9 @@
 
 Open-source, AI-assisted, human-decided systematic reviews of health interventions.
 
-**Status: pre-alpha (Phase 1).** Protocol authoring, locking and amendments, the audit log
-and the LLM adapter are built. No review stage (search, screening, extraction, appraisal,
-synthesis, reporting) exists yet.
+**Status: pre-alpha (Phase 2).** Protocol authoring, locking and amendments, the audit log,
+the LLM adapter, and the search stage (API searches, imports, PRISMA-S log, deduplication)
+are built. Screening, extraction, appraisal, synthesis and reporting do not exist yet.
 
 - [Methodology](METHODOLOGY.md)
 - [Architecture](ARCHITECTURE.md)

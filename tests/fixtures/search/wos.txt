@@ -1,0 +1,2 @@
+PT	AU	TI	SO	PY	DI	PM	UT
+J	Poe, P	Aquatic therapy versus land exercise for knee pain in older adults	EXAMPLE GERIATRICS	2019		90000003	WOS:000900000003
