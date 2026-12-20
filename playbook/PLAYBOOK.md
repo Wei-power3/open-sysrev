@@ -18,10 +18,24 @@ Cochrane systematic review. It keeps the core of the scientific method: rules se
 searching, a logged and repeatable search, two independent judges for each paper, data
 backed by quotes, and an honest report. It cuts some things, and the report must say so:
 
-- One database (PubMed), not several.
+- One or two free databases (PubMed; optionally Europe PMC, which adds preprints), not
+  several.
 - No grey literature and no hand-searching of reference lists.
 - No meta-analysis (pooling numbers). Results are summarised in tables and words.
 - AI does the first-pass work; the human settles every disagreement and signs off.
+
+## Two review types
+
+Choose one in the protocol:
+
+| | **Effect review** | **Scoping review** |
+|---|---|---|
+| Asks | Does X work, or is X linked to Y? | What research exists on X, and what does it cover? |
+| Frame | PICO: Population, Intervention, Comparison, Outcomes | PCC: Population, Concept, Context |
+| Step 6 (quality) | Required | Skipped (the report says so) |
+| Step 7 (synthesis) | Effects by outcome | A map: counts and tables by category, with examples |
+
+Everything else is the same for both.
 
 ---
 
@@ -40,7 +54,7 @@ informative. Record both model names in `run_log.md`.
 
 ## Hard rules (the lead and the second reviewer must follow all of them)
 
-1. **Never invent a paper, number or quote.** Every paper must come from the saved PubMed
+1. **Never invent a paper, number or quote.** Every paper must come from the saved search
    results. Every extracted value must have a word-for-word quote, or be marked.
 2. **Never skip a record.** Every row gets a decision and a reason. If there are too many,
    stop and ask the human; never sample silently.
@@ -95,9 +109,11 @@ reviews/<short-name>/
 
 Write `00_protocol.md` with these sections, then show it to the human.
 
+- **Review type**: effect or scoping (see "Two review types").
 - **Question** in one sentence.
-- **PICO**: Population, Intervention (or exposure), Comparison, Outcomes. Mark the
-  **main outcome**.
+- **Definitions** of any term the screeners could read two ways.
+- **PICO** (effect review): Population, Intervention (or exposure), Comparison, Outcomes;
+  mark the **main outcome**. **PCC** (scoping review): Population, Concept, Context.
 - **Include if** and **Exclude if**: short numbered criteria, each with a code (I1, I2…
   and E1, E2…). Example: `E3: not a primary study (review, editorial, commentary)`.
 - **Study designs** accepted (e.g. trials, cohort studies, before/after studies).
@@ -135,16 +151,26 @@ Write `00_protocol.md` with these sections, then show it to the human.
    under 300. Show the human the count and a proposed change, with what it would likely
    leave out. Rerun only after the human approves. Keep both searches in the log and
    record the change in `00_deviations.md`.
+   **Europe PMC (optional second source, if the protocol names it).** Adapt the query to
+   Europe PMC syntax and run it through its free REST API, paging with `cursorMark`:
+
+   ```bash
+   curl -s "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=<URL-encoded query>&format=json&resultType=core&pageSize=1000&cursorMark=*"
+   ```
+
+   To add only preprints (PubMed already covers the journals), add `AND SRC:PPR`.
 5. Save every record to `02_records_raw.csv`, with columns
-   `pmid, doi, pmcid, title, abstract, year, journal, authors, publication_type`.
-   Leave a cell empty if PubMed has no value. Take `pmcid` from the XML's article ID list.
-   Do not edit titles or abstracts. **Check that the PMIDs fetched exactly match the
-   PMIDs the search returned.**
-6. Remove duplicates into `02_records.csv`. Same PMID: remove. Same DOI but different
-   PMID: check by hand (title, authors, year) before removing, because DOIs are sometimes
-   wrong. Log each removed PMID and why.
-7. Write `01_search_log.md`:
-   - database and interface (PubMed via E-utilities),
+   `record_id, source, pmid, doi, pmcid, title, abstract, year, journal, authors,
+   publication_type`. `record_id` is the PMID if there is one, otherwise the source's own
+   ID (e.g. `PPR123456`); later files use `record_id` as the key. Leave a cell empty if
+   there is no value. Take `pmcid` from the article ID list. Do not edit titles or
+   abstracts. **Check that the IDs fetched exactly match the IDs each search returned.**
+6. Remove duplicates into `02_records.csv`. Same PMID: remove. Same DOI, or a preprint
+   and its later journal version with the same title and authors: check by hand before
+   removing, because DOIs are sometimes wrong. Keep the journal version. Log each removed
+   `record_id` and why.
+7. Write `01_search_log.md`, for each source:
+   - database and interface (e.g. PubMed via E-utilities),
    - the **exact** query string, copied character for character,
    - date and time run (with time zone),
    - count returned, count saved (they must match), duplicates removed,
@@ -161,7 +187,7 @@ a wrong inclusion only costs a full-text read.
 
 For **every** row in `02_records.csv`, write a row to `03a_screen_lead.csv`:
 
-`pmid, decision, criterion, reason`
+`record_id, decision, criterion, reason`
 
 - `decision` is `include`, `exclude` or `unsure`.
 - `criterion` is the code from the protocol (e.g. `E3`); for `include`/`unsure` write `-`.
@@ -204,7 +230,7 @@ the report must say so.
 5. Show the human every disagreement in a short table (title, both decisions and reasons).
 
 🛑 **Gate 2.** The human decides each disagreement. Write `03c_screen_final.csv`:
-`pmid, lead, second, final, settled_by, reason`.
+`record_id, lead, second, final, settled_by, reason`.
 
 ---
 
@@ -221,7 +247,7 @@ the report must say so.
 2. 🛑 Give the human the `not retrieved` list. They may supply PDFs (put them in
    `fulltext/`) or accept that those papers are missing.
 3. **Lead assesses.** Write `04a_fulltext_lead.csv`, one row per report sought:
-   `pmid, study_id, retrieved (yes/no), final, criterion, reason`.
+   `record_id, study_id, retrieved (yes/no), final, criterion, reason`.
    - `retrieved = no` → `final = not assessed`, criterion blank. A paper you could not
      read is never `include` or `exclude`.
    - `retrieved = yes` → `final` is `include` or `exclude`. Give **one main reason** per
@@ -234,14 +260,14 @@ the report must say so.
 5. Compare. Show every disagreement (in decision or in `study_id`) to the human.
 
 🛑 **Gate 3.** The human settles each disagreement. Write `04c_fulltext_final.csv`:
-`pmid, study_id, retrieved, lead, second, final, criterion, settled_by, reason`.
+`record_id, study_id, retrieved, lead, second, final, criterion, settled_by, reason`.
 
 ---
 
 ## Step 5: Data extraction
 
 1. For each included **study** (`study_id`), fill one row of `05_extraction.csv` with the
-   protocol's fields, drawing on all its reports. Always include: `study_id, pmids,
+   protocol's fields, drawing on all its reports. Always include: `study_id, record_ids,
    design, country, setting, participants (n), intervention, comparison, outcome, result,
    follow-up`.
 2. **Every value has two companion columns:** `<field>_quote` (word-for-word from the
@@ -263,6 +289,9 @@ the report must say so.
 ---
 
 ## Step 6: Study quality (light)
+
+**Scoping review:** skip this step and say in the report that study quality was not
+assessed, as is usual for scoping reviews.
 
 For each included study, write `06_quality.csv`:
 
@@ -290,13 +319,18 @@ selective reporting, funding/conflicts, overall concern (low/some/high), rationa
   can mislead.
 - No pooling of numbers. No claims beyond what the extracted data shows.
 
+**Scoping review:** instead, build a map. Count studies by each category the protocol
+defines (e.g. type of system, type of study, what was disclosed), show these as tables,
+and describe each category in plain words with one or two examples. Report gaps: what
+no study has looked at. Do not judge which approach works best.
+
 ### Check the counts (PRISMA 2020 flow)
 
 Fill these numbers **from the files**, then check each line:
 
 | Box | Source | Check |
 |---|---|---|
-| Records identified (PubMed) | `02_records_raw.csv` rows | = count in search log |
+| Records identified, per database | `02_records_raw.csv` rows by `source` | = counts in search log |
 | Duplicates removed | raw − `02_records.csv` rows | matches the log |
 | Records screened | `03c_screen_final.csv` rows | = identified − duplicates |
 | Records excluded | `03c` final = exclude | |
@@ -318,7 +352,7 @@ If any check fails, fix the files before writing the report.
    (and their coverage); quality notes.
 3. **PRISMA flow** as a simple text or Mermaid diagram with the checked numbers.
 4. **Results**: study table, then outcome-by-outcome summary.
-5. **Limitations** (always include): one database; AI screening and extraction; light
+5. **Limitations** (always include): only one or two databases; AI screening and extraction; light
    quality assessment; papers not retrieved; extraction values not checked (if sampled);
    whether reviewer independence could be confirmed; any deviations from the protocol.
 6. **AI use statement**: which tools and models did which steps, and what the human
