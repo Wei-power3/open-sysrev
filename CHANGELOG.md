@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `AGENTS.md` (with a one-line `CLAUDE.md` that imports it): rules for AI agents
+  contributing to the project: roles (Claude builds, Codex reviews read-only), independent
+  spec-based tests and second implementations, the QC loop, scientific rules, and what
+  needs the maintainer.
 - Phase 2: search.
   - `search/`: connectors behind one interface for PubMed (NCBI E-utilities), Europe PMC,
     OpenAlex, Semantic Scholar, Crossref and ClinicalTrials.gov (API v2), returning
