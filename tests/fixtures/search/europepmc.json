@@ -1,0 +1,5 @@
+{"version":"6.9","hitCount":2,"nextCursorMark":"AoIIDEMO","request":{"queryString":"demo","resultType":"core","cursorMark":"*","pageSize":1000},
+"resultList":{"result":[
+{"id":"90000001","source":"MED","pmid":"90000001","pmcid":"PMC9000001","doi":"10.5555/demo.0001","title":"Supervised exercise for knee osteoarthritis: a randomised controlled trial.","authorString":"Doe J, Example Trial Group.","authorList":{"author":[{"fullName":"Doe J","lastName":"Doe"},{"collectiveName":"Example Trial Group"}]},"journalInfo":{"journal":{"title":"Journal of Example Rehabilitation"}},"pubYear":"2021","abstractText":"<h4>Background</h4>Fictional background text.","pubTypeList":{"pubType":["Journal Article","Randomized Controlled Trial"]}},
+{"id":"PPR900001","source":"PPR","title":"Aquatic therapy vs land exercise for knee pain in older adults","authorString":"Poe P.","pubYear":"2019","abstractText":"Fictional preprint abstract."}
+]}}

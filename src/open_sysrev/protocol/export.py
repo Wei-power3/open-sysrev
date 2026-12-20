@@ -4,10 +4,13 @@ The export is a drafting aid for registration: it lists each PROSPERO field with
 content from the protocol, and marks fields that are still missing. open-sysrev does not
 submit anything to PROSPERO.
 
-PROSPERO revised its registration form in 2025. Field names, order and which fields are
-mandatory here follow the pre-2025 form and have not been verified against the revised
-one; the export says so, and reports registration readiness separately from (and only
-provisionally, unlike) lock readiness.
+PROSPERO moved to a new system with a revised form on 24 February 2025. Sections and
+field names here follow the 2025 record layout as displayed in a public record
+(https://www.crd.york.ac.uk/PROSPERO/view/CRD420251121029, accessed 2026-12-20). Which
+fields the 2025 form makes mandatory, and the exact wording and order of the form's own
+questions, are not verified (the form is shown only after login). Fields the protocol does
+not hold are listed as such, not as missing. Registration readiness is reported
+separately from, and only provisionally, unlike, lock readiness.
 """
 
 from __future__ import annotations
@@ -15,7 +18,18 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from open_sysrev.protocol.completeness import REGISTRATION_CAVEAT, check_completeness
-from open_sysrev.protocol.schema import Outcome, OutcomeKind, PicoElement, Protocol, ReviewStage
+from open_sysrev.protocol.schema import (
+    PRE_2025_STAGES,
+    STAGES_2025,
+    CriterionDomain,
+    CriterionKind,
+    Outcome,
+    OutcomeKind,
+    PicoElement,
+    Protocol,
+    ReviewStage,
+    SourceType,
+)
 
 _MISSING = "_Missing._"
 
@@ -63,27 +77,6 @@ def _team(protocol: Protocol) -> str:
             line += " (named contact)"
         rows.append(line)
     return "\n".join(rows)
-
-
-def _searches(protocol: Protocol) -> str:
-    lines = []
-    for s in protocol.information_sources:
-        line = f"- {s.name} ({s.type.value.replace('_', ' ')})"
-        if s.platform:
-            line += f" via {s.platform}"
-        if s.coverage:
-            line += f"; coverage: {s.coverage}"
-        lines.append(line)
-    if protocol.search.limits:
-        lines.append("Limits: " + "; ".join(protocol.search.limits))
-    return "\n".join(lines)
-
-
-def _eligibility(protocol: Protocol) -> str:
-    return "\n".join(
-        f"- **{c.id}** ({c.kind.value}, {c.domain.value.replace('_', ' ')}): {c.text}"
-        for c in protocol.eligibility
-    )
 
 
 def _rob(protocol: Protocol) -> str:
@@ -142,79 +135,236 @@ def _stages(protocol: Protocol) -> str:
     started = set(reg.stages_started)
     done = set(reg.stages_completed or [])
     rows = ["| Stage | Started | Completed |", "|---|---|---|"]
-    for stage in ReviewStage:
-        name = stage.value.replace("_", " ").capitalize()
+    for stage, name in STAGES_2025.items():
         rows.append(
             f"| {name} | {'Yes' if stage in started else 'No'} "
             f"| {'Yes' if stage in done else 'No'} |"
         )
+    old = [s for s in ReviewStage if s in PRE_2025_STAGES and (s in started or s in done)]
+    if old:
+        rows += [
+            "",
+            "Pre-2025 stage names in the protocol (update them before registering): "
+            + ", ".join(
+                f"{s.value} (closest 2025 stage: {STAGES_2025[PRE_2025_STAGES[s]]})" for s in old
+            )
+            + ".",
+        ]
     return "\n".join(rows)
 
 
-def _contact_email(protocol: Protocol) -> str:
-    return next((a.email or "" for a in protocol.authors if a.contact), "")
+def _contact(protocol: Protocol) -> str:
+    for a in protocol.authors:
+        if a.contact:
+            text = a.name + (f" ({a.email})" if a.email else "")
+            return text + " (review guarantor and contact)"
+    return ""
 
 
-#: (PROSPERO field, extractor). Order follows the PROSPERO form.
-FIELDS: tuple[tuple[str, Callable[[Protocol], str]], ...] = (
-    ("Review title", lambda p: p.title or ""),
-    ("Anticipated or actual start date", lambda p: str(p.dates.anticipated_start or "")),
-    ("Anticipated completion date", lambda p: str(p.dates.anticipated_completion or "")),
-    ("Stage of review at time of submission", _stages),
-    ("Named contact", lambda p: next((a.name for a in p.authors if a.contact), "")),
-    ("Named contact email", _contact_email),
-    ("Review team members and their organisational affiliations", _team),
-    ("Funding sources/sponsors", _funding),
-    ("Conflicts of interest", lambda p: p.competing_interests or ""),
-    ("Review question", lambda p: p.review_question or ""),
-    ("Searches", _searches),
-    ("Search strategy (draft)", lambda p: p.search.draft_strategy or ""),
-    ("Condition or domain being studied", lambda p: p.condition or ""),
-    ("Participants/population", lambda p: _element(p.pico.population)),
-    ("Intervention(s), exposure(s)", lambda p: _element(p.pico.intervention)),
-    ("Comparator(s)/control", lambda p: _element(p.pico.comparator)),
+def _designs(protocol: Protocol) -> str:
+    text = ", ".join(d.value.replace("_", " ") for d in protocol.pico.study_designs)
+    if protocol.pico.study_designs_other:
+        text += f" ({protocol.pico.study_designs_other})"
+    return text
+
+
+def _eligibility_for(protocol: Protocol, *domains: CriterionDomain) -> str:
+    lines = []
+    for kind, label in ((CriterionKind.INCLUDE, "Included"), (CriterionKind.EXCLUDE, "Excluded")):
+        items = [
+            f"- {c.id}: {c.text}"
+            for c in protocol.eligibility
+            if c.kind is kind and c.domain in domains
+        ]
+        if items:
+            lines += [f"{label}:", *items]
+    return "\n".join(lines)
+
+
+def _with_criteria(text: str, criteria: str) -> str:
+    return "\n\n".join(x for x in (text, criteria) if x)
+
+
+def _main_sources(protocol: Protocol) -> str:
+    keep = {SourceType.DATABASE, SourceType.TRIAL_REGISTER}
+    lines = []
+    for s in protocol.information_sources:
+        if s.type not in keep:
+            continue
+        line = f"- {s.name} ({s.type.value.replace('_', ' ')})"
+        if s.platform:
+            line += f" via {s.platform}"
+        if s.coverage:
+            line += f"; coverage: {s.coverage}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _other_methods(protocol: Protocol) -> str:
+    skip = {SourceType.DATABASE, SourceType.TRIAL_REGISTER}
+    return "\n".join(
+        f"- {s.name} ({s.type.value.replace('_', ' ')})" + (f": {s.notes}" if s.notes else "")
+        for s in protocol.information_sources
+        if s.type not in skip
+    )
+
+
+def _strategy_text(protocol: Protocol) -> str:
+    parts = []
+    if protocol.search.draft_strategy:
+        label = protocol.search.draft_database or "draft"
+        parts.append(f"Draft strategy ({label}):\n\n{protocol.search.draft_strategy}")
+    for st in protocol.search.strategies:
+        parts.append(f"{st.database} ({st.id}):\n\n{st.query}")
+    return "\n\n".join(parts)
+
+
+def _timeline(protocol: Protocol) -> str:
+    d = protocol.dates
+    if not (d.anticipated_start or d.anticipated_completion):
+        return ""
+    return f"Start date: {d.anticipated_start or 'not stated'}. End date: " + (
+        f"{d.anticipated_completion or 'not stated'}."
+    )
+
+
+def _review_affiliation(protocol: Protocol) -> str:
+    return next((a.affiliation or "" for a in protocol.authors if a.contact), "")
+
+
+def _certainty(protocol: Protocol) -> str:
+    c = protocol.certainty
+    if not c.approach:
+        return ""
+    text = f"Approach: {c.approach}."
+    if c.outcomes:
+        text += " Outcomes: " + ", ".join(c.outcomes) + "."
+    return text + (f" {c.notes}" if c.notes else "")
+
+
+def _synthesis_all(protocol: Protocol) -> str:
+    return "\n\n".join(x for x in (_synthesis(protocol), _subgroups(protocol)) if x)
+
+
+#: Text shown for 2025 fields that the protocol does not hold.
+NOT_HELD = "_Not held in the open-sysrev protocol: complete this on the PROSPERO form._"
+
+#: (section, PROSPERO 2025 field, extractor or None if not held in the protocol). Sections
+#: and field names follow the 2025 record layout as displayed in a public PROSPERO record
+#: (CRD420251121029, accessed 2026-12-20). Field order within the live form, and which
+#: fields are mandatory, are not verified.
+_BASIC = "Review title and basic details"
+_ELIG = "Eligibility criteria"
+_SEARCH = "Searching and screening"
+_DATA = "Data collection process"
+_TEAM = "Review affiliation, funding and peer review"
+_OTHER_DOMAINS = (
+    CriterionDomain.OUTCOME,
+    CriterionDomain.TIMING,
+    CriterionDomain.LANGUAGE,
+    CriterionDomain.PUBLICATION,
+    CriterionDomain.OTHER,
+)
+
+
+def _pico_field(attr: str, domain: CriterionDomain) -> Callable[[Protocol], str]:
+    def extract(p: Protocol) -> str:
+        element: PicoElement = getattr(p.pico, attr)
+        return _with_criteria(_element(element), _eligibility_for(p, domain))
+
+    return extract
+
+
+def _design_field(p: Protocol) -> str:
+    return _with_criteria(_designs(p), _eligibility_for(p, CriterionDomain.STUDY_DESIGN))
+
+
+def _context_field(p: Protocol) -> str:
+    return _with_criteria(p.pico.setting or "", _eligibility_for(p, CriterionDomain.SETTING))
+
+
+def _extraction(p: Protocol) -> str:
+    return p.study_records.data_collection_process or ""
+
+
+def _other_criteria(p: Protocol) -> str:
+    return _eligibility_for(p, *_OTHER_DOMAINS)
+
+
+FIELDS: tuple[tuple[str, str, Callable[[Protocol], str] | None], ...] = (
+    (_BASIC, "Review title", lambda p: p.title or ""),
+    (_BASIC, "Condition or domain being studied", lambda p: p.condition or ""),
+    (_BASIC, "Rationale for the review", lambda p: p.rationale or ""),
+    (_BASIC, "Review objectives", lambda p: p.review_question or ""),
+    (_BASIC, "Keywords", lambda p: ", ".join(p.keywords)),
+    (_BASIC, "Country", lambda p: p.country or ""),
+    (_ELIG, "Population", _pico_field("population", CriterionDomain.POPULATION)),
     (
-        "Types of study to be included",
-        lambda p: (
-            ", ".join(d.value.replace("_", " ") for d in p.pico.study_designs)
-            + (f" ({p.pico.study_designs_other})" if p.pico.study_designs_other else "")
-        ),
+        _ELIG,
+        "Intervention(s) or exposure(s)",
+        _pico_field("intervention", CriterionDomain.INTERVENTION),
     ),
-    ("Context", lambda p: p.pico.setting or ""),
-    ("Eligibility criteria", _eligibility),
-    ("Main outcome(s)", lambda p: _outcomes(p, OutcomeKind.PRIMARY)),
-    ("Additional outcome(s)", lambda p: _outcomes(p, OutcomeKind.SECONDARY)),
+    (_ELIG, "Comparator(s) or control(s)", _pico_field("comparator", CriterionDomain.COMPARATOR)),
+    (_ELIG, "Study design", _design_field),
+    (_ELIG, "Context", _context_field),
+    (_ELIG, "Other eligibility criteria (not a PROSPERO field)", _other_criteria),
+    ("Timeline of the review", "Review timeline", _timeline),
+    ("Availability of full protocol", "Availability of full protocol", None),
+    (_SEARCH, "Search for unpublished studies", None),
+    (_SEARCH, "Main sources that will be searched", _main_sources),
+    (_SEARCH, "Other important or specialist databases that will be searched", None),
+    (_SEARCH, "Search language restrictions", lambda p: ", ".join(p.review_languages)),
+    (_SEARCH, "Search date restrictions", lambda p: "; ".join(p.search.limits)),
+    (_SEARCH, "Other methods of identifying studies", _other_methods),
+    (_SEARCH, "Link to search strategy", _strategy_text),
+    (_SEARCH, "Selection process", lambda p: p.study_records.selection_process or ""),
+    (_SEARCH, "Other relevant information about searching and screening", None),
+    (_DATA, "Data extraction from published articles and reports", _extraction),
+    (_DATA, "Study risk of bias or quality assessment", _rob),
+    (_DATA, "Reporting bias assessment", lambda p: p.synthesis.meta_biases or ""),
+    (_DATA, "Certainty assessment", _certainty),
+    ("Outcomes to be analysed", "Main outcomes", lambda p: _outcomes(p, OutcomeKind.PRIMARY)),
     (
-        "Data extraction (selection and coding)",
-        lambda p: "\n\n".join(
-            x
-            for x in (p.study_records.selection_process, p.study_records.data_collection_process)
-            if x
-        ),
+        "Outcomes to be analysed",
+        "Additional outcomes",
+        lambda p: _outcomes(p, OutcomeKind.SECONDARY),
     ),
-    ("Risk of bias (quality) assessment", _rob),
-    ("Strategy for data synthesis", _synthesis),
-    ("Analysis of subgroups or subsets", _subgroups),
-    ("Type and method of review", lambda p: p.registration.review_type or ""),
-    ("Language", lambda p: ", ".join(p.review_languages)),
-    ("Country", lambda p: p.country or ""),
-    ("Dissemination plans", lambda p: p.dissemination_plans or ""),
-    ("Keywords", lambda p: ", ".join(p.keywords)),
+    ("Planned data synthesis", "Strategy for data synthesis", _synthesis_all),
+    ("Current review stage", "Stage of the review at this submission", _stages),
+    ("Current review stage", "Review status", None),
+    ("Current review stage", "Publication of review results", None),
+    (_TEAM, "Review team members", _team),
+    (_TEAM, "Named contact", _contact),
+    (_TEAM, "Review affiliation", _review_affiliation),
+    (_TEAM, "Funding source", _funding),
+    (_TEAM, "Peer review", None),
+    (
+        "Additional information",
+        "Review conflict of interest",
+        lambda p: p.competing_interests or "",
+    ),
+    ("Additional information", "Medical Subject Headings", None),
+    ("Similar reviews", "Check for similar records already in PROSPERO", None),
 )
 
 
 def export_prospero_markdown(protocol: Protocol) -> str:
     """Render the protocol as PROSPERO-style Markdown with a filled/missing summary."""
-    rendered = [(name, extract(protocol).strip()) for name, extract in FIELDS]
+    rendered = [
+        (section, name, None if extract is None else extract(protocol).strip())
+        for section, name, extract in FIELDS
+    ]
     report = check_completeness(protocol)
-    filled = sum(1 for _, text in rendered if text)
+    held = [text for _, _, text in rendered if text is not None]
+    filled = sum(1 for text in held if text)
     status = "locked" if protocol.lock else "draft (not locked)"
     out: list[str] = [
         f"# PROSPERO registration draft: {protocol.title or 'Untitled review'}",
         "",
         f"- Protocol status: {status}, version {protocol.version}",
         f"- Protocol content hash: `{protocol.content_hash()}`",
-        f"- PROSPERO fields filled: {filled} of {len(rendered)}",
+        f"- PROSPERO 2025 fields filled from the protocol: {filled} of {len(held)} "
+        f"({len(rendered) - len(held)} more are completed on the PROSPERO form)",
         "- Lock readiness (open-sysrev's PRISMA-P gate): "
         + ("ready" if report.ready_to_lock else f"{len(report.missing_required)} item(s) missing"),
         "- Registration readiness ("
@@ -227,19 +377,27 @@ def export_prospero_markdown(protocol: Protocol) -> str:
             + (", see notes" if report.registration_notes else "")
         ),
         "",
-        "> Drafting aid generated by open-sysrev. It is not a submission. Field names and",
-        "> requirements follow the pre-2025 PROSPERO form and have not been checked against",
-        "> the 2025 revision: compare with the live form before registering.",
+        "> Drafting aid generated by open-sysrev. It is not a submission. Sections and field",
+        "> names follow the 2025 PROSPERO record layout; which fields are mandatory on the",
+        "> 2025 form is not verified: compare with the live form before registering. A named",
+        "> guarantor must approve the record, and every team member must confirm their",
+        "> participation, before PROSPERO publishes it.",
         "",
         "## Field status",
         "",
-        "| PROSPERO field | Status |",
-        "|---|---|",
+        "| Section | PROSPERO field | Status |",
+        "|---|---|---|",
     ]
-    out += [f"| {name} | {'Filled' if text else '**Missing**'} |" for name, text in rendered]
+    for section, name, text in rendered:
+        state = "On the PROSPERO form" if text is None else ("Filled" if text else "**Missing**")
+        out.append(f"| {section} | {name} | {state} |")
     out += ["", "## Fields", ""]
-    for name, text in rendered:
-        out += [f"### {name}", "", text or _MISSING, ""]
+    current = None
+    for section, name, text in rendered:
+        if section != current:
+            current = section
+            out += [f"### {section}", ""]
+        out += [f"#### {name}", "", NOT_HELD if text is None else (text or _MISSING), ""]
 
     out += ["## Registration readiness (provisional)", "", f"_{REGISTRATION_CAVEAT}._", ""]
     if report.missing_for_registration or report.registration_notes:
@@ -254,7 +412,7 @@ def export_prospero_markdown(protocol: Protocol) -> str:
     if missing:
         for item in missing:
             need = "required to lock" if item.required_for_lock else "recommended"
-            ref = f"PRISMA-P {item.prisma_p}" if item.prisma_p else "PROSPERO"
+            ref = f"PRISMA-P {item.prisma_p}" if item.prisma_p else "registration"
             out.append(f"- {item.label} ({ref}; `{item.path}`; {need})")
     else:
         out.append("None.")

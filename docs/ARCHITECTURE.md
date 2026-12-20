@@ -1,7 +1,7 @@
 # Architecture
 
-> **Status:** Phase 1. Built: the `protocol`, `audit` and `llm` subpackages, the review
-> folder, and the `sysrev init | protocol | audit` commands. Every other part of this page is
+> **Status:** Phase 2. Built: the `protocol`, `audit`, `llm` and `search` subpackages, the
+> review folder, and the `sysrev init | protocol | audit | search | dedup` commands. Every other part of this page is
 > marked **planned**; it will change as phases land, and changes of substance are recorded as
 > architecture decision records in [`adr/`](adr/).
 
@@ -24,8 +24,9 @@ src/open_sysrev/
   llm/             # BUILT: provider interface, LiteLLM + fake providers, prompt registry,
                    #        response cache, client with audit logging and structured output
   review_folder.py # BUILT: ties protocol + audit together for the CLI
-  cli.py           # BUILT: `sysrev init | protocol ... | audit verify`
-  search/          # planned (Phase 2): connectors, query translation, dedup, PRISMA-S log
+  cli.py           # BUILT: `sysrev init | protocol ... | audit verify | search ... | dedup ...`
+  search/          # BUILT (Phase 2): API connectors, export import, search log, PRISMA-S
+                   #        report, syntax checks, PRESS worksheet, deduplication
   screening/       # planned (Phase 3): dual review, LLM screener, ASReview bridge, kappa
   fulltext/        # planned (Phase 4): open-access retrieval, PDF parsing, provenance
   extraction/      # planned (Phase 4): quote-grounded extraction, second extraction
@@ -47,6 +48,10 @@ my-review/
   manifest.json        # package/Python/platform/dependency versions, seeds, protocol hash
   protocol_history/    # canonical JSON snapshot of each locked version (v1.json, v2.json, ...)
   llm_cache/           # recorded LLM responses, content-addressed (created on first use)
+  search/runs/S001.jsonl  # full normalised records of each search; git-ignored (Phase 2)
+  search/runs/S001.index.jsonl  # record ids and hashes; committed (Phase 2)
+  search/raw/          # raw API pages and import copies; git-ignored (copyright)
+  dedup/D001.json      # each deduplication run: groups, merges, queue, counts (Phase 2)
 ```
 
 Planned: `records.sqlite` (records, decisions, extractions, judgements), `fulltext/`
@@ -100,6 +105,10 @@ Events written in Phase 1: `review.init`, `protocol.create`, `protocol.lock`,
 `protocol.amend`, `protocol.export` (file exports only), `llm.call`, `llm.error`,
 `llm.output_invalid`.
 
+Events written in Phase 2: `search.run` (API search), `search.import` (imported export),
+`search.declare` (a person's PRISMA-S declaration), `search.press_export` and
+`search.prisma_s_export` (file exports only), `dedup.run`, `dedup.decision`.
+
 ## Run manifest (built)
 
 `manifest.json`: package version, Python version and implementation, platform, versions of
@@ -132,6 +141,45 @@ See [ADR-0003](adr/0003-llm-adapter.md).
   reply is validated; on failure the errors are sent back for another attempt, at most
   `max_retries` (default 2, hard cap 5). Each invalid attempt logs `llm.output_invalid`.
   Transport retries are left to the backend.
+
+## Search (built)
+
+See the [search and deduplication guide](user-guide/search-and-dedup.md) and
+[ADR-0004](adr/0004-deduplication.md).
+
+- **Strategies live in the protocol** (`search.strategies`: id, database, interface,
+  optional connector, query, extra API parameters, limits, filters). They are locked and
+  amended with the rest of the protocol. An empty list is left out of the content hash, so
+  protocols locked in Phase 1 keep their hash.
+- **Connectors** (`search/connectors/`) share one interface: `search(query, parameters,
+  key_prefix, max_records) -> SearchResult` with normalised `Record`s (`search/records.py`:
+  title, abstract, authors, year, journal, DOI, PMID, PMCID, trial ids, publication types,
+  source database and record id, raw-record hash), the reported total, a completeness flag,
+  the request as sent (secrets removed) and the raw pages. Built: PubMed (E-utilities
+  ESearch + EFetch with the history server), Europe PMC, OpenAlex, Semantic Scholar (bulk
+  search), Crossref, ClinicalTrials.gov (API v2).
+- **HTTP** (`search/http.py`): standard library only. One polite client per connector with
+  a minimum interval between requests, retries with exponential back-off on 429/5xx and
+  network errors, `Retry-After` honoured (capped at 300 s). The `Transport` interface lets
+  tests replace the network; CI never touches it.
+- **Configuration** (`search/config.py`): contact e-mail, NCBI tool/e-mail/API key and other
+  keys from environment variables or a user config file, never from the repository; the
+  audit log records only whether each was set.
+- **Imports** (`search/imports.py`): RIS, MEDLINE/NBIB, CSV/TSV, with tolerant parsing and
+  every skipped line or column reported.
+- **Search log** (`search/log.py`): derived from `search.run` / `search.import` events, so it
+  cannot drift from the audit log. Each run writes full records (git-ignored, for copyright)
+  and a slim index of ids and hashes (committed); both hashes are in the event, and both are
+  checked whenever they are read (`sysrev search verify`).
+- **Paging guard** (`connectors/base.py: Pager`): tracks source ids and continuation tokens;
+  repeated tokens, pages with nothing new or repeated ids make a run incomplete, and a
+  missing total is unknown, never zero.
+- **PRISMA-S** (`search/prisma_s.py`): assesses the 16 items from the log and from
+  `search.declare` events. **Syntax checks** (`search/syntax.py`) and the **PRESS
+  worksheet** (`search/press.py`) support, but never replace, human peer review.
+- **Deduplication** (`search/dedup.py`, `search/dedup_log.py`): rule-based, deterministic,
+  union-find with cannot-link constraints from human `separate` decisions, and identifier
+  and register/publication checks across whole groups; see ADR-0004.
 
 ## Data flow (planned)
 

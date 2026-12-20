@@ -17,7 +17,14 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from open_sysrev.audit.hashing import hash_value
 
@@ -40,18 +47,47 @@ class _Model(BaseModel):
 
 
 class ReviewStage(StrEnum):
-    """Review stages that a registry asks about at submission.
+    """Stage of the review at submission, as PROSPERO asks for it.
 
-    Taken from the pre-2025 PROSPERO "stage of review" table; not yet checked against
-    the 2025 revision of the form.
+    The first six values are the stages of the 2025 PROSPERO form (see
+    :data:`STAGES_2025` for the wording). The four values marked pre-2025 come from the
+    earlier form; they are still accepted so that protocols locked before keep their
+    content hash, but the registration check flags them (see :data:`PRE_2025_STAGES`).
     """
 
+    PILOT_WORK = "pilot_work"
+    FORMAL_SEARCHING = "formal_searching"
+    SCREENING = "screening"
+    DATA_EXTRACTION = "data_extraction"
+    RISK_OF_BIAS = "risk_of_bias"
+    DATA_SYNTHESIS = "data_synthesis"
+    # pre-2025 form only
     PRELIMINARY_SEARCHES = "preliminary_searches"
     PILOT_SELECTION = "pilot_selection"
     FORMAL_SCREENING = "formal_screening"
-    DATA_EXTRACTION = "data_extraction"
-    RISK_OF_BIAS = "risk_of_bias"
     DATA_ANALYSIS = "data_analysis"
+
+
+#: The 2025 stages with PROSPERO's wording, read from the public 2025 record
+#: CRD420251121029 (https://www.crd.york.ac.uk/PROSPERO/view/CRD420251121029, accessed
+#: 2026-12-20). The registration help pages do not list the stages.
+STAGES_2025: dict[ReviewStage, str] = {
+    ReviewStage.PILOT_WORK: "Pilot work",
+    ReviewStage.FORMAL_SEARCHING: "Formal searching/study identification",
+    ReviewStage.SCREENING: "Screening search results against inclusion criteria",
+    ReviewStage.DATA_EXTRACTION: "Data extraction or receipt of IPD",
+    ReviewStage.RISK_OF_BIAS: "Risk of bias/quality assessment",
+    ReviewStage.DATA_SYNTHESIS: "Data synthesis",
+}
+
+#: Pre-2025 values and the 2025 stage closest to each (a suggestion for the author to
+#: check, never applied automatically: changing it is a protocol amendment).
+PRE_2025_STAGES: dict[ReviewStage, ReviewStage] = {
+    ReviewStage.PRELIMINARY_SEARCHES: ReviewStage.PILOT_WORK,
+    ReviewStage.PILOT_SELECTION: ReviewStage.PILOT_WORK,
+    ReviewStage.FORMAL_SCREENING: ReviewStage.SCREENING,
+    ReviewStage.DATA_ANALYSIS: ReviewStage.DATA_SYNTHESIS,
+}
 
 
 class Registration(_Model):
@@ -210,17 +246,91 @@ class InformationSource(_Model):
     notes: str | None = None
 
 
-class SearchStrategy(_Model):
-    """PRISMA-P 10. Placeholder until the search stage (Phase 2) is built.
+class ApiConnector(StrEnum):
+    """Databases open-sysrev can search directly through a public API (Phase 2)."""
 
-    Record a draft strategy for at least one database here; executed searches will be
-    logged separately by the search stage.
+    PUBMED = "pubmed"
+    EUROPEPMC = "europepmc"
+    OPENALEX = "openalex"
+    SEMANTICSCHOLAR = "semanticscholar"
+    CROSSREF = "crossref"
+    CLINICALTRIALS = "clinicaltrials"
+
+
+#: Parameter names that carry credentials or contact details.
+_CREDENTIAL_NAME = re.compile(
+    r"(?i)(api[_-]?key|^key$|token|secret|password|authori[sz]ation|e-?mail|mailto)"
+)
+
+
+class DatabaseStrategy(_Model):
+    """One database's search exactly as it will be run (PRISMA-S items 1, 8-10).
+
+    ``query`` is sent unchanged. open-sysrev does not translate a strategy between
+    databases: write one entry per database. If ``connector`` is set, ``sysrev search
+    run`` can execute it; otherwise the searcher runs it on the database's own interface
+    and imports the exported results (``sysrev search import --strategy <id>``).
+    """
+
+    id: Identifier
+    database: Text = Field(description="Database or register, e.g. 'MEDLINE', 'Embase'.")
+    interface: str | None = Field(default=None, description="Platform, e.g. 'Ovid', 'PubMed'.")
+    connector: ApiConnector | None = Field(
+        default=None, description="Set to run the search through open-sysrev's API connector."
+    )
+    query: Text = Field(description="The full search string, exactly as it will be run.")
+    parameters: dict[str, str] = Field(
+        default_factory=dict,
+        description="Extra API parameters for the connector, e.g. OpenAlex 'filter'.",
+    )
+    limits: list[Text] = Field(
+        default_factory=list, description="PRISMA-S 9: date, language or other limits."
+    )
+    filters: list[Text] = Field(
+        default_factory=list,
+        description="PRISMA-S 10: published search filters used, with citation.",
+    )
+    notes: str | None = None
+
+    @field_validator("parameters")
+    @classmethod
+    def _no_credentials(cls, value: dict[str, str]) -> dict[str, str]:
+        # The protocol is shared and hashed; keys and contact e-mails belong in the user's
+        # search configuration (see docs/user-guide/search-and-dedup.md), never here.
+        found = sorted(k for k in value if _CREDENTIAL_NAME.search(k))
+        if found:
+            raise ValueError(
+                "parameters must not hold credentials or contact details ("
+                + ", ".join(found)
+                + "); set them in the search configuration instead"
+            )
+        return value
+
+
+class SearchStrategy(_Model):
+    """PRISMA-P 10 (draft strategy) and the per-database strategies that will be run.
+
+    ``draft_database``/``draft_strategy`` satisfy PRISMA-P item 10 on their own.
+    ``strategies`` holds the final search string for every database; each executed or
+    imported search is logged separately by the search stage.
     """
 
     draft_database: str | None = None
     draft_strategy: str | None = None
     limits: list[Text] = Field(default_factory=list, description="Date, language, other limits.")
     peer_review: str | None = Field(default=None, description="e.g. PRESS 2015 peer review.")
+    strategies: list[DatabaseStrategy] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> SearchStrategy:
+        ids = [s.id for s in self.strategies]
+        duplicates = sorted({i for i in ids if ids.count(i) > 1})
+        if duplicates:
+            raise ValueError(f"search.strategies: duplicate id(s) {', '.join(duplicates)}")
+        return self
+
+    def strategy(self, strategy_id: str) -> DatabaseStrategy | None:
+        return next((s for s in self.strategies if s.id == strategy_id), None)
 
 
 # --- Data (PRISMA-P 11-13) -----------------------------------------------------------
@@ -424,8 +534,15 @@ class Protocol(_Model):
     # -- hashing ----------------------------------------------------------------------
 
     def content(self) -> dict[str, Any]:
-        """The scientific content: everything except the lock and amendment records."""
-        return self.model_dump(mode="json", exclude={"lock", "amendments"})
+        """The scientific content: everything except the lock and amendment records.
+
+        ``search.strategies`` (added in Phase 2) is left out while it is empty, so a
+        protocol locked before that field existed keeps the same content hash.
+        """
+        data = self.model_dump(mode="json", exclude={"lock", "amendments"})
+        if not data["search"]["strategies"]:
+            del data["search"]["strategies"]
+        return data
 
     def content_hash(self) -> str:
         """SHA-256 of the canonical JSON of :meth:`content`.

@@ -8,10 +8,14 @@ Two separate checks:
   named contact, review team, competing interests, condition, and PICO elements.
   Administrative items 2, 3b, 5a and 5c are recommended, not required.
 * **Registration readiness** (``for_registration``) is a *provisional* check for a
-  PROSPERO submission. The list follows the fields marked mandatory on the pre-2025
-  PROSPERO form. PROSPERO revised its form in 2025 and this list has **not** been
-  verified against the revised form, so a "ready" result is a prompt to check the live
-  form, not a guarantee that PROSPERO will accept the record.
+  PROSPERO submission. PROSPERO moved to a new system on 24 February 2025 (PROSPERO FAQ,
+  https://www.crd.york.ac.uk/PROSPERO/faq, accessed 2026-12-20). Field names here follow
+  the 2025 record layout as displayed in a public record registered in August 2025
+  (https://www.crd.york.ac.uk/PROSPERO/view/CRD420251121029, accessed 2026-12-20).
+  Which fields the 2025 form makes *mandatory* could not be verified, because the form is
+  only shown after login; readiness therefore checks every 2025 field open-sysrev can
+  fill. A "ready" result is a prompt to check the live form, not a guarantee that
+  PROSPERO will accept the record. See docs/user-guide/protocol-and-audit.md.
 
 A protocol can be saved and validated while incomplete.
 """
@@ -21,12 +25,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from open_sysrev.protocol.schema import OutcomeKind, Protocol, ReviewStage
+from open_sysrev.protocol.schema import PRE_2025_STAGES, OutcomeKind, Protocol, ReviewStage
 
 #: Shown wherever registration readiness is reported.
 REGISTRATION_CAVEAT = (
-    "provisional: based on the pre-2025 PROSPERO form, not verified against the 2025 "
-    "revision; check the live form before submitting"
+    "provisional: field names follow the 2025 PROSPERO record layout (checked against a "
+    "public record on 2026-12-20); which fields the 2025 form makes mandatory is not "
+    "verified, so every field open-sysrev can fill is checked; compare with the live form "
+    "before submitting"
 )
 
 
@@ -79,14 +85,22 @@ ITEMS: tuple[Item, ...] = (
         lambda p: _text(p.registration.registration_id),
     ),
     Item("Named contact", "3a", "Named contact", "authors[].contact", True, _contact),
-    Item("Contact e-mail", "3a", "Named contact email", "authors[].email", False, _contact_email),
+    Item("Contact e-mail", "3a", "Named contact", "authors[].email", False, _contact_email),
     Item(
         "Review team and affiliations",
         "3a",
-        "Review team members and affiliations",
+        "Review team members",
         "authors",
         True,
         lambda p: bool(p.authors),
+    ),
+    Item(
+        "Review affiliation",
+        None,
+        "Review affiliation",
+        "authors[].affiliation (named contact)",
+        False,
+        lambda p: any(a.contact and _text(a.affiliation) for a in p.authors),
     ),
     Item(
         "Contributions",
@@ -99,7 +113,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Funding sources",
         "5a",
-        "Funding sources/sponsors",
+        "Funding source",
         "support",
         False,
         lambda p: bool(p.support.funders) or _text(p.support.sponsor),
@@ -115,7 +129,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Conflicts of interest",
         None,
-        "Conflicts of interest",
+        "Review conflict of interest",
         "competing_interests",
         True,
         lambda p: _text(p.competing_interests),
@@ -123,7 +137,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Anticipated start date",
         None,
-        "Anticipated or actual start date",
+        "Review timeline",
         "dates.anticipated_start",
         False,
         lambda p: p.dates.anticipated_start is not None,
@@ -131,16 +145,23 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Anticipated completion date",
         None,
-        "Anticipated completion date",
+        "Review timeline",
         "dates.anticipated_completion",
         False,
         lambda p: p.dates.anticipated_completion is not None,
     ),
-    Item("Rationale", "6", None, "rationale", True, lambda p: _text(p.rationale)),
+    Item(
+        "Rationale",
+        "6",
+        "Rationale for the review",
+        "rationale",
+        True,
+        lambda p: _text(p.rationale),
+    ),
     Item(
         "Review question",
         "7",
-        "Review question",
+        "Review objectives",
         "review_question",
         True,
         lambda p: _text(p.review_question),
@@ -156,7 +177,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Population",
         "8",
-        "Participants/population",
+        "Population",
         "pico.population.description",
         True,
         lambda p: _text(p.pico.population.description),
@@ -164,7 +185,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Intervention(s)",
         "8",
-        "Intervention(s), exposure(s)",
+        "Intervention(s) or exposure(s)",
         "pico.intervention.description",
         True,
         lambda p: _text(p.pico.intervention.description),
@@ -172,7 +193,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Comparator(s)",
         "8",
-        "Comparator(s)/control",
+        "Comparator(s) or control(s)",
         "pico.comparator.description",
         True,
         lambda p: _text(p.pico.comparator.description),
@@ -180,7 +201,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Study designs",
         "8",
-        "Types of study to be included",
+        "Study design",
         "pico.study_designs",
         True,
         lambda p: bool(p.pico.study_designs),
@@ -199,7 +220,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Information sources",
         "9",
-        "Searches",
+        "Main sources that will be searched",
         "information_sources",
         True,
         lambda p: bool(p.information_sources),
@@ -207,10 +228,10 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Draft search strategy",
         "10",
-        "Search strategy",
-        "search.draft_strategy",
+        "Link to search strategy",
+        "search.draft_strategy or search.strategies",
         True,
-        lambda p: _text(p.search.draft_strategy),
+        lambda p: _text(p.search.draft_strategy) or bool(p.search.strategies),
     ),
     Item(
         "Data management",
@@ -223,7 +244,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Selection process",
         "11b",
-        "Data extraction (selection and coding)",
+        "Selection process",
         "study_records.selection_process",
         True,
         lambda p: _text(p.study_records.selection_process),
@@ -231,17 +252,17 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Data collection process",
         "11c",
-        "Data extraction (selection and coding)",
+        "Data extraction from published articles and reports",
         "study_records.data_collection_process",
         True,
         lambda p: _text(p.study_records.data_collection_process),
     ),
     Item("Data items", "12", None, "data_items", True, lambda p: bool(p.data_items)),
-    Item("Primary outcome(s)", "13", "Main outcome(s)", "outcomes", True, _primary_outcomes),
+    Item("Primary outcome(s)", "13", "Main outcomes", "outcomes", True, _primary_outcomes),
     Item(
         "Effect measures for primary outcomes",
         "13",
-        "Measures of effect",
+        "Main outcomes",
         "outcomes[].effect_measure",
         True,
         _primary_effect_measures,
@@ -249,7 +270,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Secondary outcome(s)",
         "13",
-        "Additional outcome(s)",
+        "Additional outcomes",
         "outcomes",
         False,
         lambda p: any(o.kind is OutcomeKind.SECONDARY for o in p.outcomes),
@@ -257,7 +278,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Risk of bias: tools, level and use in synthesis",
         "14",
-        "Risk of bias (quality) assessment",
+        "Study risk of bias or quality assessment",
         "risk_of_bias.tools, .level, .use_in_synthesis",
         True,
         _risk_of_bias,
@@ -273,7 +294,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Subgroup / sensitivity analyses",
         "15c",
-        "Analysis of subgroups or subsets",
+        "Strategy for data synthesis",
         "synthesis.subgroup_analyses",
         False,
         lambda p: bool(p.synthesis.subgroup_analyses or p.synthesis.sensitivity_analyses),
@@ -289,7 +310,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Meta-bias(es)",
         "16",
-        None,
+        "Reporting bias assessment",
         "synthesis.meta_biases",
         True,
         lambda p: _text(p.synthesis.meta_biases),
@@ -297,19 +318,24 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Certainty of evidence (GRADE)",
         "17",
-        None,
+        "Certainty assessment",
         "certainty",
         True,
         lambda p: _text(p.certainty.approach) and bool(p.certainty.outcomes),
     ),
     Item(
-        "Language", None, "Language", "review_languages", False, lambda p: bool(p.review_languages)
+        "Language",
+        None,
+        "Search language restrictions",
+        "review_languages",
+        False,
+        lambda p: bool(p.review_languages),
     ),
     Item("Country", None, "Country", "country", False, lambda p: _text(p.country)),
     Item(
         "Dissemination plans",
         None,
-        "Dissemination plans",
+        None,
         "dissemination_plans",
         False,
         lambda p: _text(p.dissemination_plans),
@@ -318,7 +344,7 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Type and method of review",
         None,
-        "Type and method of review",
+        None,
         "registration.review_type",
         False,
         lambda p: _text(p.registration.review_type),
@@ -326,42 +352,25 @@ ITEMS: tuple[Item, ...] = (
     Item(
         "Stage of review at submission",
         None,
-        "Stage of review at time of submission",
+        "Stage of the review at this submission",
         "registration.stages_started",
         False,
         lambda p: p.registration.stages_started is not None,
     ),
 )
 
-#: Fields treated as mandatory for PROSPERO (pre-2025 form; unverified for 2025).
-_REGISTRATION_FIELDS = frozenset(
-    {
-        "Review title",
-        "Anticipated or actual start date",
-        "Anticipated completion date",
-        "Stage of review at time of submission",
-        "Named contact",
-        "Named contact email",
-        "Review team members and affiliations",
-        "Funding sources/sponsors",
-        "Conflicts of interest",
-        "Review question",
-        "Searches",
-        "Condition or domain being studied",
-        "Participants/population",
-        "Intervention(s), exposure(s)",
-        "Comparator(s)/control",
-        "Types of study to be included",
-        "Main outcome(s)",
-        "Data extraction (selection and coding)",
-        "Risk of bias (quality) assessment",
-        "Strategy for data synthesis",
-        "Type and method of review",
-        "Language",
-        "Country",
-    }
+#: PROSPERO 2025 fields that registration readiness checks: every field of the 2025
+#: record layout that open-sysrev can fill from the protocol. Which of them the 2025 form
+#: makes mandatory could not be verified (the form needs a login), so all are checked.
+#: Left out: the registration number (assigned by PROSPERO) and items the schema cannot
+#: mark as "none planned" (an empty list there may mean "none" or "not yet written").
+_NOT_FOR_REGISTRATION = frozenset(
+    {"Registration", "Subgroup / sensitivity analyses", "Secondary outcome(s)"}
 )
-ITEMS = tuple(replace(i, for_registration=i.prospero in _REGISTRATION_FIELDS) for i in ITEMS)
+ITEMS = tuple(
+    replace(i, for_registration=bool(i.prospero) and i.label not in _NOT_FOR_REGISTRATION)
+    for i in ITEMS
+)
 
 
 @dataclass(frozen=True)
@@ -405,10 +414,19 @@ class CompletenessReport:
 def check_completeness(protocol: Protocol) -> CompletenessReport:
     notes: list[str] = []
     started = protocol.registration.stages_started or []
+    used = list(dict.fromkeys(started + (protocol.registration.stages_completed or [])))
+    old = [s for s in used if s in PRE_2025_STAGES]
+    if old:
+        notes.append(
+            "Stage(s) use pre-2025 PROSPERO names: "
+            + ", ".join(f"{s.value} (closest 2025 stage: {PRE_2025_STAGES[s].value})" for s in old)
+            + ". Update registration.stages_started/stages_completed (by amendment if locked)."
+        )
     if ReviewStage.DATA_EXTRACTION in started:
         notes.append(
-            "Data extraction has already started. PROSPERO has not accepted registrations "
-            "made after data extraction began (pre-2025 rule; check the current policy)."
+            "Data extraction has already started. PROSPERO did not accept registrations made "
+            "after data extraction began (rule of the pre-2025 form; not confirmed for the "
+            "2025 system; check the current policy)."
         )
     return CompletenessReport(
         tuple(ItemStatus(i, bool(i.filled(protocol))) for i in ITEMS), tuple(notes)

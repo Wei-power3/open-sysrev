@@ -1,0 +1,5 @@
+{"meta":{"count":2,"db_response_time_ms":12,"page":null,"per_page":200,"next_cursor":null},
+"results":[
+{"id":"https://openalex.org/W9000000002","doi":"https://doi.org/10.5555/demo.0002","title":"Home-based walking programme in hip osteoarthritis: a pilot trial","display_name":"Home-based walking programme in hip osteoarthritis: a pilot trial","publication_year":2020,"type":"article","ids":{"openalex":"https://openalex.org/W9000000002","doi":"https://doi.org/10.5555/demo.0002","pmid":"https://pubmed.ncbi.nlm.nih.gov/90000002"},"primary_location":{"source":{"display_name":"Example Physiotherapy Journal"}},"authorships":[{"author":{"display_name":"Richard Roe"}}],"abstract_inverted_index":{"Fictional":[0],"inverted":[1],"abstract.":[2]}},
+{"id":"https://openalex.org/W9000000004","doi":null,"title":"Tai chi for chronic knee pain: a cohort study","publication_year":2018,"type":"article","ids":{"openalex":"https://openalex.org/W9000000004"},"primary_location":null,"authorships":[{"author":{"display_name":"Quinn Moe"}}],"abstract_inverted_index":null}
+]}
