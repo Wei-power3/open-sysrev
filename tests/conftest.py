@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -100,8 +99,6 @@ def clock() -> Clock:
 def no_actor_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SYSREV_ACTOR", "tester")
     monkeypatch.delenv("SYSREV_LLM_MODEL", raising=False)
-
-
 
 
 def write_content(protocol_path: Path, updates: dict[str, Any]) -> None:
