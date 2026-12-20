@@ -2,7 +2,8 @@
 
 This document states the methodological standard that each stage of `open-sysrev` will
 implement, and what the tool will do to meet it. **Everything in the "What the tool will do"
-column is planned; none of it is implemented in Phase 0.** The standards are the contract:
+column is planned, except the protocol stage, which was built in Phase 1 (details in the
+stage section below).** The standards are the contract:
 code that cannot meet them will not be merged.
 
 Scope for v1: systematic reviews of the effects of health and clinical interventions,
@@ -38,12 +39,18 @@ for synthesis [H ch. 3].
 **Why it matters.** A protocol written and registered before the review starts guards against
 selective reporting and data-driven changes to methods.
 
-**Planned implementation.**
-- A YAML protocol validated against a typed schema whose fields map to PRISMA-P items.
-- `lock` computes a content hash and records it in the audit log. After lock, edits are only
-  possible as a *deviation*: what changed, when, by whom, and why. Deviations are carried into
-  the final report.
-- Export of fields needed for PROSPERO registration. (The tool will not submit to PROSPERO.)
+**Implementation (built in Phase 1).** See the
+[protocol and audit user guide](user-guide/protocol-and-audit.md).
+- A YAML protocol validated against a typed schema whose fields map to PRISMA-P 2015 items and
+  PROSPERO registration fields. Eligibility criteria and outcomes carry IDs that later stages
+  cite. `lock` refuses until the items marked as required are filled.
+- `lock` computes a content hash and records it in the protocol and the audit log. After lock,
+  the content can only change through a recorded *amendment*: what changed, why, when, by
+  whom, and the hashes before and after. Any unrecorded change is refused. (The PRISMA-P
+  checklist calls this "amendments"; a later departure from the protocol *during* the review
+  is often called a deviation. Both are recorded the same way.)
+- PROSPERO-style Markdown export listing which fields are filled or missing. The tool does not
+  submit to PROSPERO. **Planned:** carrying amendments into the final report (Phase 6).
 
 ### 2. Search
 

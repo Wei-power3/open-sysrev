@@ -7,6 +7,25 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Phase 1: protocol, audit log and LLM adapter.
+  - `protocol/`: pydantic v2 schema aligned with PRISMA-P 2015 items and PROSPERO fields
+    (PICO plus study designs, setting and timing; eligibility criteria and outcomes with
+    citable IDs; information sources; search strategy placeholder; outcomes with time points
+    and effect measures; risk-of-bias, synthesis and GRADE plans). YAML load/save with
+    readable validation errors; completeness check; canonical SHA-256 content hash; lock;
+    dated amendments (what, why, when, who, hashes before/after); refusal of any unrecorded
+    change after lock; PROSPERO-style Markdown export with filled/missing fields.
+  - `audit/`: append-only, hash-chained JSONL event log with verification (including an
+    optional expected head hash to detect trailing truncation); run manifest (package,
+    Python, platform and dependency versions, protocol hash, seeds).
+  - `llm/`: provider interface with a LiteLLM backend (optional extra `[litellm]`) and an
+    offline fake provider; versioned prompt registry with content hashes; deterministic
+    on-disk response cache; audit logging of every call; structured output with pydantic
+    validation and bounded retries. Default model `anthropic/claude-opus-5-5`.
+  - CLI: `sysrev init`, `sysrev protocol validate|lock|amend|export`, `sysrev audit verify`.
+  - Docs: user guide for protocol and audit log; ADR-0002 (hash-chained audit log);
+    ADR-0003 (LLM adapter); architecture and status updates.
+  - Runtime dependencies: `pydantic>=2.6`, `pyyaml>=6`. CI enforces 90% test coverage.
 - Phase 0 scaffold: Python ≥ 3.11 package skeleton (`src/open_sysrev/` with empty
   subpackages for each pipeline stage), `sysrev --version` CLI, smoke tests.
 - Governance: MIT licence, Code of Conduct (Contributor Covenant 2.1), contributing guide,
