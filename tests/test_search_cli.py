@@ -595,7 +595,7 @@ def test_import_without_reported_total_warns(
         [
             "search",
             "import",
-            str(FIXTURES / "pubmed.nbib"),
+            str(FIXTURES / "embase.ris"),
             "--strategy",
             "embase",
             "--date-searched",
@@ -609,6 +609,26 @@ def test_import_without_reported_total_warns(
     assert "WARNING: record count not checked" in err
     assert "no reported total given" in out
     assert search_log(ReviewFolder(locked))[0].details["count_checked"] is False
+
+
+def test_medline_import_always_needs_the_count(
+    locked: Path, transport: FakeTransport, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = ["search", "import", str(FIXTURES / "pubmed.nbib"), "--strategy", "embase"]
+    code, _, err = run(capsys, *base, "--date-searched", "2027-01-10", "--dir", str(locked))
+    assert code == 1
+    assert "MEDLINE marks records only by blank lines and PMIDs" in err
+    code, _, err = run(
+        capsys,
+        *base,
+        "--date-searched",
+        "2027-01-10",
+        "--reported-total",
+        "2",
+        "--dir",
+        str(locked),
+    )
+    assert code == 0, err
 
 
 def test_full_records_are_ignored_but_index_is_kept(
@@ -642,3 +662,94 @@ def test_full_records_are_ignored_but_index_is_kept(
     (runs / ".gitignore").unlink()
     run(capsys, "search", "run", "ctgov", "--dir", str(locked))
     assert not (runs / ".gitignore").exists()
+
+
+def _nbib(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "export.nbib"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_uncertain_nbib_boundaries_need_a_matching_total(
+    locked: Path, tmp_path: Path, transport: FakeTransport, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Regression (QC re-check, blocker): PMID-less or unseparated records need the count.
+    text = "PMID- 90000001\nTI  - First record\nDP  - 2021\n\nTI  - Second, no PMID\nDP  - 2020\n"
+    path = _nbib(tmp_path, text)
+    base = ["search", "import", str(path), "--strategy", "embase", "--date-searched"]
+    code, _, err = run(capsys, *base, "2027-01-10", "--dir", str(locked))
+    assert code == 1
+    assert "some records have no PMID" in err
+    assert "no --reported-total was given" in err
+    code, _, err = run(capsys, *base, "2027-01-10", "--reported-total", "3", "--dir", str(locked))
+    assert code == 1
+    assert "reported 3 but 2 were read" in err
+    assert search_log(ReviewFolder(locked)) == []
+    code, out, err = run(capsys, *base, "2027-01-10", "--reported-total", "2", "--dir", str(locked))
+    assert code == 0, err
+    assert "imported 2 record(s)" in out
+    # The disjoint-tag case: two records folded into one are caught by the count.
+    folded = _nbib(tmp_path, "PMID- 1\nTI  - First\nPMID- 2\nBTI - Second\n")
+    code, _, err = run(
+        capsys,
+        "search",
+        "import",
+        str(folded),
+        "--strategy",
+        "embase",
+        "--date-searched",
+        "2027-01-10",
+        "--dir",
+        str(locked),
+    )
+    assert code == 1
+    assert "not separated by a blank line" in err
+
+
+def test_item_10_declaration_shows_logged_filters(
+    locked: Path, transport: FakeTransport, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    # QC re-check: the declaration and the logged labels appear together.
+    import_fixture(capsys, locked, "embase.ris", "embase")
+    text = "Cochrane Highly Sensitive Search Strategy (Embase), unmodified."
+    run(capsys, "search", "declare", "10", "--status", "met", "--text", text, "--dir", str(locked))
+    item = _assess(locked)[10]
+    assert item.report == (
+        f"{text} (Filters recorded in the strategies: Cochrane RCT filter (Embase).)"
+    )
+    target = tmp_path / "prisma-s.md"
+    run(capsys, "search", "prisma-s", "-o", str(target), "--dir", str(locked))
+    assert "Filters recorded in the strategies: Cochrane RCT filter" in target.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_api_keys_in_headers_never_reach_the_audit_log(
+    folder: Path,
+    transport: FakeTransport,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Regression (QC finding 7): the Semantic Scholar key travels in a header only.
+    s2 = {
+        "id": "s2",
+        "database": "Semantic Scholar",
+        "connector": "semanticscholar",
+        "query": "knee",
+    }
+    data = {
+        "search": {
+            "draft_database": "MEDLINE",
+            "draft_strategy": "x",
+            "strategies": [*STRATEGIES, s2],
+        }
+    }
+    write_content(folder / "protocol.yaml", data)
+    assert run(capsys, "protocol", "lock", "--dir", str(folder))[0] == 0
+    monkeypatch.setenv("SYSREV_S2_API_KEY", "s2-secret-key-123")
+    code, _, err = run(capsys, "search", "run", "s2", "--dir", str(folder))
+    assert code == 0, err
+    assert transport.calls[-1][2]["x-api-key"] == "s2-secret-key-123"
+    assert "s2-secret-key-123" not in (folder / "audit.jsonl").read_text(encoding="utf-8")
+    entry = search_log(ReviewFolder(folder))[-1]
+    assert entry.details["config"]["s2_api_key"] is True

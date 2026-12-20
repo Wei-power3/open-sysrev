@@ -46,6 +46,9 @@ right.
 
 `parameters` must not hold API keys, tokens or e-mail addresses: the protocol is shared and
 hashed, so validation refuses them. Put them in the search configuration (section 3).
+Detection goes by parameter **name** (`api_key`, `token`, `secret`, `password`, `email`,
+`mailto` and similar): a secret placed under an unrelated name cannot be recognised, so
+never put one in the protocol.
 
 Strategies are part of the protocol, so add them before `sysrev protocol lock`, or record
 them later with `sysrev protocol amend`. Every search refuses to run against an unlocked
@@ -149,7 +152,11 @@ it the tool prints a warning and logs that the count was not checked.
 Parsing is strict where a mistake could lose records silently. A CSV/TSV row with more or
 fewer cells than the header, a duplicated column name or broken quoting stops the import.
 In MEDLINE files, records are separated by blank lines, so a record without a PMID is never
-folded into its neighbour; two records with no blank line between them stop the import. A copy of the file is kept in `search/raw/`. Anything the
+folded into its neighbour, and a repeated single-use tag (PMID, TI, BTI, CTI, AB, DP, JT,
+TA, SO) in one record stops the import. Some mistakes cannot be seen in the file at all: a
+record without a PMID and with no blank line before it, whose tags do not overlap with its
+neighbour's, reads like one valid record. So **a MEDLINE import needs `--reported-total`**
+and is refused unless the count matches; nothing is saved otherwise. A copy of the file is kept in `search/raw/`. Anything the
 parser skipped (unknown columns, stray lines, a non-UTF-8 file) is listed in the notes.
 
 ## 5. Search log and PRISMA-S report

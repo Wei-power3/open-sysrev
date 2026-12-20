@@ -44,6 +44,10 @@ All notable changes to this project are documented here. The format follows
     index of ids and hashes and `sysrev search verify`; deduplication defaults kept and
     labelled not yet validated (validation planned for Phase 3); review stages use the 2025
     PROSPERO wording, with pre-2025 names still accepted and flagged.
+  - QC re-check: MEDLINE imports require a matching `--reported-total` (record boundaries
+    cannot always be seen in the file); more single-use tags checked; PRISMA-S item 10 shows
+    the logged filter labels next to a declaration; header-redaction test; credential
+    detection documented as name-based.
 - Phase 1: protocol, audit log and LLM adapter.
   - `protocol/`: pydantic v2 schema aligned with PRISMA-P 2015 items and PROSPERO fields
     (PICO plus study designs, setting and timing; eligibility criteria and outcomes with

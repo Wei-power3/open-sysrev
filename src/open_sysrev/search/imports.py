@@ -47,6 +47,8 @@ class ImportResult:
     file_hash: str
     encoding: str
     notes: list[str] = field(default_factory=list)
+    #: Why the record count must be checked against the database's total, if it must.
+    count_required: str | None = None
 
 
 def decode(data: bytes) -> tuple[str, str]:
@@ -94,7 +96,8 @@ def read_export(
         )
     if not records:
         raise ExportFileError(f"no records found in {path.name} (read as {chosen.value})")
-    return ImportResult(records, chosen, sha256_hex(data), encoding, notes)
+    required = nbib_count_required(text) if chosen is ImportFormat.NBIB else None
+    return ImportResult(records, chosen, sha256_hex(data), encoding, notes, required)
 
 
 # --- RIS -------------------------------------------------------------------------------
@@ -186,7 +189,47 @@ _NBIB_LINE = re.compile(r"^([A-Z][A-Z0-9]{0,3}) {0,3}- (.*)$")
 
 
 #: Tags that occur at most once in a MEDLINE record; a repeat means two records ran together.
-_NBIB_SINGLE = ("PMID", "TI", "AB", "DP", "JT")
+#: Each tag on its own (not as families: a journal record always has both JT and TA, and a
+#: book chapter has both TI and BTI).
+_NBIB_SINGLE = ("PMID", "TI", "BTI", "CTI", "AB", "DP", "JT", "TA", "SO")
+
+
+def nbib_count_required(text: str) -> str:
+    """Why a MEDLINE file's record count must be checked against the database's total.
+
+    It always must: a record without a PMID, or with no blank line before it, can be read
+    as part of its neighbour when their tags do not overlap. The reason names what was
+    seen in this file, for the error message.
+    """
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    starts = 0
+    unseparated = 0
+    pmid_records = 0
+    in_record = False
+    previous_blank = True
+    for line in lines:
+        if not line.strip():
+            in_record, previous_blank = False, True
+            continue
+        if not in_record:
+            starts += 1
+            in_record = True
+        if line.startswith("PMID-"):
+            pmid_records += 1
+            if not previous_blank:
+                unseparated += 1
+        previous_blank = False
+    reasons = []
+    if pmid_records < starts + unseparated:
+        reasons.append("some records have no PMID")
+    if unseparated:
+        reasons.append("some records are not separated by a blank line")
+    if not reasons:
+        # Even a clean-looking file can hide a record without a PMID glued to the one
+        # before it with tags that do not overlap (e.g. TI then BTI): it reads exactly
+        # like one valid record. Only the database's hit count can show it.
+        reasons.append("MEDLINE marks records only by blank lines and PMIDs")
+    return "; ".join(reasons)
 
 
 def parse_nbib(text: str, *, source_db: str, key_prefix: str) -> tuple[list[Record], list[str]]:

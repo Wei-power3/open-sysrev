@@ -217,10 +217,13 @@ def assess(
             # A label in the log is not a citation: a person names and cites each published
             # filter and says whether it was modified.
             used = sorted({f for e in entries for f in e.filters})
+            recorded = "Filters recorded in the strategies: " + "; ".join(used) + "."
             if declared:
                 status, report, basis = declared
+                if used:
+                    report = f"{report} ({recorded})"
             elif used:
-                report = "Filters recorded in the strategies: " + "; ".join(used) + "."
+                report = recorded
                 basis = (
                     "cite each published filter and say whether it was modified: "
                     + need.format(n=10)

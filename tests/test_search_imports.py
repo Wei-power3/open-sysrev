@@ -241,3 +241,34 @@ def test_nbib_records_run_together_are_refused() -> None:
     text = "PMID- 1\nTI  - First\nTI  - Second record, no separator\n"
     with pytest.raises(ExportFileError, match="second TI in one record"):
         parse_nbib(text, source_db="X", key_prefix="S001")
+
+
+def test_nbib_disjoint_tags_without_separator_need_a_count() -> None:
+    # Regression (QC re-check, blocker): a PMID-less record with no blank line before it and
+    # tags disjoint from its neighbour (TI then BTI) cannot be split by tags alone.
+    from open_sysrev.search.imports import nbib_count_required
+
+    folded = "PMID- 90000001\nTI  - First record\nBTI - A book with no PMID\nDP  - 2019\n"
+    records, _ = parse_nbib(folded, source_db="X", key_prefix="S001")
+    assert len(records) == 1  # folded: only the database's count can reveal it
+    # One blank-free block starting with a PMID looks like one record; that is why a
+    # file whose boundaries are uncertain must match the database's count (CLI test).
+    no_blank = "PMID- 1\nTI  - First\nPMID- 2\nTI  - Second\n"
+    assert nbib_count_required(no_blank) == "some records are not separated by a blank line"
+    no_pmid = "PMID- 1\nTI  - First\n\nTI  - Second, no PMID\n"
+    assert nbib_count_required(no_pmid) == "some records have no PMID"
+    clean = (FIXTURES / "pubmed.nbib").read_text(encoding="utf-8")
+    assert nbib_count_required(clean) == "MEDLINE marks records only by blank lines and PMIDs"
+    assert nbib_count_required(folded) == "MEDLINE marks records only by blank lines and PMIDs"
+
+
+def test_nbib_valid_records_with_both_journal_and_book_titles() -> None:
+    # JT+TA (every journal record) and TI+BTI (book chapters) occur together legitimately.
+    text = (
+        "PMID- 90000001\nTI  - Chapter title\nBTI - Book title\nJT  - Journal\nTA  - J\n\n"
+        "PMID- 90000002\nTI  - Next\n"
+    )
+    records, _ = parse_nbib(text, source_db="X", key_prefix="S001")
+    assert [r.title for r in records] == ["Chapter title", "Next"]
+    with pytest.raises(ExportFileError, match="second BTI"):
+        parse_nbib("PMID- 1\nBTI - One\nBTI - Two\n", source_db="X", key_prefix="S001")

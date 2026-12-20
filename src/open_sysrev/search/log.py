@@ -396,6 +396,18 @@ def import_search(
     run_id = next_run_id(folder)
     result = read_export(path, source_db=strategy.database, key_prefix=run_id, fmt=fmt)
     notes = list(result.notes)
+    if result.count_required and reported_total != len(result.records):
+        given = (
+            "no --reported-total was given"
+            if reported_total is None
+            else f"the database reported {reported_total} but {len(result.records)} were read"
+        )
+        raise SearchError(
+            f"{path.name}: record boundaries are uncertain ({result.count_required}), so two "
+            f"records could have been read as one, and {given}. Nothing was imported. Give "
+            "--reported-total with the hit count the database showed; the import is accepted "
+            "only when the counts match."
+        )
     complete = True
     if reported_total is None:
         notes.append(
