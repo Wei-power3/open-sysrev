@@ -348,3 +348,82 @@ def test_export_lists_amendments(complete_data: dict[str, Any]) -> None:
     assert "Sponsor: Uni" in text
     assert "- Kellgren-Lawrence ≥ 2" in text
     assert "## PRISMA-P items still missing" in text
+
+
+# --- QC review findings 5-6: lock vs registration readiness ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "label"),
+    [
+        ("search", "draft_strategy", "Draft search strategy"),
+        ("study_records", "data_management", "Data management"),
+        (None, "data_items", "Data items"),
+        ("risk_of_bias", "tools", "Risk of bias: tools, level and use in synthesis"),
+        ("risk_of_bias", "level", "Risk of bias: tools, level and use in synthesis"),
+        ("risk_of_bias", "use_in_synthesis", "Risk of bias: tools, level and use in synthesis"),
+        ("synthesis", "meta_biases", "Meta-bias(es)"),
+    ],
+)
+def test_each_substantive_prisma_p_component_blocks_lock(
+    complete_data: dict[str, Any], section: str | None, field: str, label: str
+) -> None:
+    target = complete_data if section is None else complete_data[section]
+    del target[field]
+    protocol = parse_protocol(complete_data)
+    report = check_completeness(protocol)
+    assert [i.label for i in report.missing_required] == [label]
+    with pytest.raises(ProtocolError, match="missing items required before locking"):
+        lock_protocol(protocol, by="jane", now=T0)
+
+
+def test_registration_readiness_is_separate_and_provisional(
+    complete_data: dict[str, Any],
+) -> None:
+    report = check_completeness(parse_protocol(complete_data))
+    assert report.ready_to_lock
+    assert report.ready_for_registration
+
+    del complete_data["authors"][0]["email"]
+    del complete_data["dates"]
+    del complete_data["registration"]["stages_started"]
+    protocol = parse_protocol(complete_data)
+    report = check_completeness(protocol)
+    assert report.ready_to_lock  # registration fields do not gate the lock
+    assert not report.ready_for_registration
+    assert {i.prospero for i in report.missing_for_registration} == {
+        "Named contact email",
+        "Anticipated or actual start date",
+        "Anticipated completion date",
+        "Stage of review at time of submission",
+    }
+    text = export_prospero_markdown(protocol)
+    assert "not verified against the 2025" in text
+    assert "## Registration readiness (provisional)" in text
+    assert "- Missing: Named contact email" in text
+    assert "Lock readiness (open-sysrev's PRISMA-P gate): ready" in text
+
+
+def test_stage_of_review_export_and_extraction_warning(complete_data: dict[str, Any]) -> None:
+    complete_data["registration"]["stages_started"] = ["preliminary_searches", "data_extraction"]
+    complete_data["registration"]["stages_completed"] = ["preliminary_searches"]
+    protocol = parse_protocol(complete_data)
+    report = check_completeness(protocol)
+    assert not report.ready_for_registration
+    assert "Data extraction has already started" in report.registration_notes[0]
+    text = export_prospero_markdown(protocol)
+    assert "| Preliminary searches | Yes | Yes |" in text
+    assert "| Data extraction | Yes | No |" in text
+    assert "- Note: Data extraction has already started" in text
+
+
+def test_completed_stage_must_have_started(complete_data: dict[str, Any]) -> None:
+    complete_data["registration"]["stages_completed"] = ["formal_screening"]
+    assert any("formal_screening" in p for p in problems_of(complete_data))
+
+
+def test_review_type_is_not_invented(complete_data: dict[str, Any]) -> None:
+    del complete_data["registration"]["review_type"]
+    text = export_prospero_markdown(parse_protocol(complete_data))
+    assert "Intervention review; systematic review" not in text
+    assert "| Type and method of review | **Missing** |" in text

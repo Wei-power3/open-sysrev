@@ -39,12 +39,50 @@ class _Model(BaseModel):
 # --- Administrative information (PRISMA-P 1-5) ---------------------------------------
 
 
+class ReviewStage(StrEnum):
+    """Review stages that a registry asks about at submission.
+
+    Taken from the pre-2025 PROSPERO "stage of review" table; not yet checked against
+    the 2025 revision of the form.
+    """
+
+    PRELIMINARY_SEARCHES = "preliminary_searches"
+    PILOT_SELECTION = "pilot_selection"
+    FORMAL_SCREENING = "formal_screening"
+    DATA_EXTRACTION = "data_extraction"
+    RISK_OF_BIAS = "risk_of_bias"
+    DATA_ANALYSIS = "data_analysis"
+
+
 class Registration(_Model):
-    """PRISMA-P 2: registry and registration number."""
+    """PRISMA-P 2 and registry submission details."""
 
     registry: str | None = Field(default="PROSPERO", description="Registry name.")
     registration_id: str | None = Field(default=None, description="e.g. CRD42026000000.")
     registered_on: date | None = None
+    review_type: str | None = Field(
+        default=None, description="Type and method of review, e.g. 'intervention review'."
+    )
+    stages_started: list[ReviewStage] | None = Field(
+        default=None,
+        description="Stages already started at submission; [] if none, null if not stated.",
+    )
+    stages_completed: list[ReviewStage] | None = Field(
+        default=None,
+        description="Stages already completed at submission; [] if none, null if not stated.",
+    )
+
+    @model_validator(mode="after")
+    def _completed_were_started(self) -> Registration:
+        done = set(self.stages_completed or [])
+        started = set(self.stages_started or [])
+        missing = sorted(s.value for s in done - started)
+        if missing:
+            raise ValueError(
+                "registration.stages_completed lists stage(s) not in stages_started: "
+                + ", ".join(missing)
+            )
+        return self
 
 
 class Author(_Model):

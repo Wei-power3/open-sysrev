@@ -29,14 +29,28 @@ without network access or API keys.
    parameters: current Claude models reject `temperature`, and setting it would not make
    outputs reproducible anyway.
 5. **Reproducibility through a response cache**, not through sampling. The cache key is the
-   SHA-256 of model id, prompt id/version/hash, template inputs, parameters and the exact
-   messages. Re-running replays recorded responses; changing a prompt version, model,
-   parameter or input is a cache miss by construction.
+   SHA-256 of the provider namespace (backend plus endpoint identity such as `api_base`,
+   hashed, never credentials), model id, prompt id/version/hash, template inputs, parameters
+   and the exact messages. Re-running replays recorded responses; changing a provider,
+   endpoint, prompt version, model, parameter or input is a cache miss by construction.
+   A cache entry stores the response, its hash, its key and minimal metadata, not the
+   messages, so prompt text (abstracts, full texts) is not copied into the cache. An entry is
+   replayed only if it is stored under its own key, its response matches its stored hash,
+   **and** the audit log has an `llm.call` event recording the same response hash for that
+   key; otherwise an `llm.cache_rejected` event is written and the provider is called. The
+   audit log, not the cache file, is the trusted record.
 6. **Versioned prompt files** with IDs and content hashes; a published version is never
    edited (a new version is created), and `check_hashes` detects violations.
 7. **Every call is audited** (`llm.call`, also on cache hits) with actor `ai:<model>`, prompt
-   id/version/hash, parameters, token counts, request and response hashes. Provider failures
-   log `llm.error`.
+   id/version/hash, parameters, token counts, request and response hashes. A provider failure
+   of any exception type logs `llm.error` (exception type and a sanitised message truncated
+   to 500 characters) before it is re-raised. If writing the cache fails after a successful
+   call, the call is still logged, with `cache_error`.
+   **Credentials are never written down.** They belong in the provider's environment. If one
+   is passed as a parameter anyway (`api_key`, an `Authorization` header, a token), the
+   provider still receives it, but the audit log, cache entries, cache keys and hashes see
+   `[REDACTED]`, and known secret values and credential-shaped strings are scrubbed from
+   error text.
 8. **Structured output by schema-in-prompt plus validation**, not provider-native modes: the
    pydantic model's JSON Schema is appended to the prompt, the reply is validated, and the
    validation errors are fed back for a bounded number of retries (default 2, cap 5). Each
@@ -62,5 +76,7 @@ without network access or API keys.
   the user's own key) is a planned addition before any stage depends on it.
 - The schema-in-prompt approach costs some prompt tokens and may need more retries than
   native structured output; retries are bounded and logged, so the cost is visible.
-- Cached responses become part of the review's reproducibility record and should be kept
-  with the review folder.
+- Cached responses are part of the review's reproducibility record and should be kept with
+  the review folder. Model output can quote the records it was given, so `llm_cache/` may
+  hold copyrighted text: `sysrev init` writes a `.gitignore` that excludes it, and the team
+  should check rights before publishing it.

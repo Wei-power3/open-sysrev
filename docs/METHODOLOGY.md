@@ -17,7 +17,7 @@ that could not be fully verified is marked **(unverified)**.
 
 | Stage | Standard(s) | What the tool will do (planned) |
 |---|---|---|
-| Protocol | PRISMA-P 2015 [1, 2]; PROSPERO registration fields; PICO framing [H ch. 3] | Versioned YAML protocol validated against a schema; content hash at lock; every change after lock recorded as a dated, justified deviation; PRISMA-P checklist and PROSPERO-ready export |
+| Protocol | PRISMA-P 2015 [1, 2]; PROSPERO registration fields; PICO framing [H ch. 3] | Versioned YAML protocol validated against a schema; content hash at lock; every change after lock recorded as a dated, justified deviation; PRISMA-P checklist and a PROSPERO-style export that reports which fields are filled or missing |
 | Search | PRISMA-S [3]; PRESS 2015 [4]; Cochrane Handbook ch. 4 [H] | Multi-database search with exact strings, platforms, dates and hit counts logged; per-database query translation; PRESS self-check report for human peer review; auditable deduplication |
 | Screening | Dual independent screening [H ch. 4; 5]; Cohen's κ [6]; stopping rules for prioritised screening [7, 8] | Two independent reviewers per record (human + human, human + AI, or AI + AI for piloting only); blinded until both decide; κ and percentage agreement reported; conflict queue resolved by a human; exclusion reasons required at full text; optional ASReview active learning with a pre-specified stopping rule (e.g. SAFE) |
 | Full text | Legal access only | Open-access retrieval (Unpaywall, PubMed Central, Europe PMC); manual upload otherwise; file hashes and provenance logged |
@@ -43,14 +43,18 @@ selective reporting and data-driven changes to methods.
 [protocol and audit user guide](user-guide/protocol-and-audit.md).
 - A YAML protocol validated against a typed schema whose fields map to PRISMA-P 2015 items and
   PROSPERO registration fields. Eligibility criteria and outcomes carry IDs that later stages
-  cite. `lock` refuses until the items marked as required are filled.
+  cite. `lock` refuses until every PRISMA-P item from 6 to 17 is filled, except the conditional
+  items 15c and 15d (this includes the draft search strategy, data management, data items, the
+  risk-of-bias tools, level and use in synthesis, and meta-bias plans).
 - `lock` computes a content hash and records it in the protocol and the audit log. After lock,
   the content can only change through a recorded *amendment*: what changed, why, when, by
   whom, and the hashes before and after. Any unrecorded change is refused. (The PRISMA-P
   checklist calls this "amendments"; a later departure from the protocol *during* the review
   is often called a deviation. Both are recorded the same way.)
-- PROSPERO-style Markdown export listing which fields are filled or missing. The tool does not
-  submit to PROSPERO. **Planned:** carrying amendments into the final report (Phase 6).
+- PROSPERO-style Markdown export listing which fields are filled or missing, with a separate,
+  provisional registration-readiness check. Field names and mandatory fields follow the
+  pre-2025 PROSPERO form and have not been verified against the 2025 revision. The tool does
+  not submit to PROSPERO. **Planned:** carrying amendments into the final report (Phase 6).
 
 ### 2. Search
 

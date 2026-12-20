@@ -17,6 +17,7 @@ This creates:
 | `protocol.yaml` | Commented protocol template to fill in |
 | `audit.jsonl` | Append-only audit log (starts with `review.init` and `protocol.create`) |
 | `manifest.json` | Package, Python, platform and dependency versions; random seed; default LLM model |
+| `.gitignore` | Excludes `llm_cache/` (only written if the folder has none): cached model responses can quote copyrighted records |
 
 Options: `--seed N` sets the global random seed (otherwise one is generated and recorded);
 `--actor ID` sets your id in the audit log.
@@ -74,7 +75,9 @@ sysrev protocol lock --dir my-review
 
 Locking:
 
-- refuses if required items are missing;
+- refuses if required items are missing. The lock gate is every PRISMA-P 2015 item from 6 to
+  17 except the conditional items 15c and 15d, plus title, named contact, team, competing
+  interests, condition and PICO. `sysrev protocol validate` lists what is missing;
 - computes the **content hash** (SHA-256 of the protocol content in canonical form, so YAML
   layout, key order and comments do not matter) and stores it in `protocol.yaml` under `lock`;
 - saves a snapshot to `protocol_history/v1.json`;
@@ -123,9 +126,16 @@ sysrev protocol export --dir my-review -o prospero.md  # write a file (logged in
 ```
 
 The Markdown lists each PROSPERO registration field with its content, a table of which
-fields are **filled** or **missing**, the PRISMA-P items still missing, and the amendment
-history. It is a drafting aid only: open-sysrev does not submit to PROSPERO. PROSPERO
-revised its registration form in 2025, so check field names against the live form.
+fields are **filled** or **missing**, a **registration readiness** section, the PRISMA-P
+items still missing, and the amendment history. It is a drafting aid only: open-sysrev does
+not submit to PROSPERO.
+
+Registration readiness is reported separately from lock readiness: a protocol can be ready
+to lock but not to register (for example, without a contact e-mail, dates, or the stage of
+review at submission under `registration.stages_started`), and the other way round. The
+registration check is **provisional**: field names and mandatory fields follow the pre-2025
+PROSPERO form and have not been verified against the 2025 revision, so compare with the live
+form before submitting. It also warns if `data_extraction` is listed as started.
 
 ## 6. Verify the audit log
 
@@ -163,11 +173,13 @@ If the log is committed to git, git history serves the same purpose.
 | `protocol.lock` | `sysrev protocol lock` | outputs: locked content |
 | `protocol.amend` | `sysrev protocol amend` | inputs: previous content; outputs: new content |
 | `protocol.export` | `sysrev protocol export -o FILE` | inputs: content; outputs: exported text |
-| `llm.call`, `llm.error`, `llm.output_invalid` | every LLM call (no stage makes calls yet) | inputs: request; outputs: response |
+| `llm.call`, `llm.error`, `llm.output_invalid`, `llm.cache_rejected` | every LLM call (no stage makes calls yet); credentials are redacted | inputs: request (redacted); outputs: response |
 
 ## Limitations (Phase 1)
 
 - One writer at a time: do not run two `sysrev` commands on the same folder at once.
+- Every command verifies the whole audit log before its first append and refuses to extend a
+  damaged log; run `sysrev audit verify` to see what is wrong.
 - The audit log proves the *order and integrity* of recorded events; it does not prove *who*
   ran a command (no signatures) or *when* beyond the recorded clock time.
 - Amendments are not yet carried into a final report; reporting is planned for Phase 6.

@@ -57,6 +57,15 @@ MANIFEST_FILE = "manifest.json"
 HISTORY_DIR = "protocol_history"
 LLM_CACHE_DIR = "llm_cache"
 
+#: Written by ``init`` if the folder has no .gitignore. Cached model responses can quote
+#: the records they were given (abstracts, full texts), which may be copyrighted, so the
+#: cache is kept out of version control unless the review team decides otherwise.
+GITIGNORE_TEXT = (
+    "# Cached LLM responses may contain copyrighted text quoted from records.\n"
+    "# Do not publish them with the review unless you have checked that you may.\n"
+    f"{LLM_CACHE_DIR}/\n"
+)
+
 
 class ReviewFolderError(Exception):
     pass
@@ -112,6 +121,9 @@ class ReviewFolder:
             text = text.replace("\ntitle: null\n", f"\ntitle: {_yaml_scalar(title)}\n", 1)
         protocol = parse_protocol(yaml.safe_load(text), source="protocol template")
         folder.protocol_path.write_text(text, encoding="utf-8")
+        gitignore = folder.root / ".gitignore"
+        if not gitignore.exists():
+            gitignore.write_text(GITIGNORE_TEXT, encoding="utf-8")
 
         seeds = {"global": seed if seed is not None else secrets.randbelow(2**31)}
         manifest = build_manifest(seeds=seeds, llm_default_model=default_model(), now=now)

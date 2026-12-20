@@ -200,7 +200,7 @@ def test_corrupt_last_line_blocks_append(tmp_path: Path, clock: Clock) -> None:
     content = lines(log)
     content[-1] = content[-1].replace('"alice"', '"bob"')
     write_lines(log, content)
-    with pytest.raises(AuditError, match="hash check"):
+    with pytest.raises(AuditError, match="fails verification"):
         log.append(actor="alice", stage="review", action="review.note")
     write_lines(log, [*content[:-1], '{"seq": "x"}'])
     with pytest.raises(AuditError, match="not a valid event"):
@@ -287,3 +287,54 @@ def test_many_appends_stay_consistent(tmp_path: Path, clock: Clock) -> None:
     report = log.verify()
     assert report.ok
     assert report.event_count == 200
+
+
+# --- QC review findings 8-10 ---------------------------------------------------------
+
+
+def test_unicode_line_breaks_in_details_verify(tmp_path: Path, clock: Clock) -> None:
+    """Regression: U+2028/U+2029/U+0085/U+001C are written raw or escaped, never split on."""
+    log = AuditLog(tmp_path / "audit.jsonl", clock=clock)
+    log.create()
+    text = "page 1\u2028line\u2029para\u0085next\u001cfield"
+    log.append(actor="alice", stage=Stage.EXTRACTION, action="extract.quote", details={"q": text})
+    log.append(actor="alice", stage=Stage.EXTRACTION, action="extract.quote", details={"q": "b"})
+    raw = log.path.read_bytes()
+    assert "\u2028".encode() in raw  # written raw, so a str.splitlines reader would break
+    report = log.verify()
+    assert report.ok, [str(e) for e in report.errors]
+    assert report.event_count == 2
+    events = list(log.events())
+    assert [e.seq for e in events] == [0, 1]
+    assert events[0].details["q"] == text
+    # And the log can still be extended.
+    log.append(actor="alice", stage=Stage.EXTRACTION, action="extract.quote")
+    assert AuditLog(log.path).verify().event_count == 3
+
+
+def test_invalid_utf8_line_is_reported_not_raised(tmp_path: Path, clock: Clock) -> None:
+    """Regression: a 0xFF byte used to raise UnicodeDecodeError from verify()."""
+    log = make_log(tmp_path, clock, n=2)
+    with log.path.open("ab") as fh:
+        fh.write(b"\xff\n")
+    report = log.verify()
+    assert not report.ok
+    assert any("UTF-8" in issue.message and issue.line == 3 for issue in report.errors)
+    with pytest.raises(AuditError):
+        list(log.events())
+    with pytest.raises(AuditError):
+        AuditLog(log.path, clock=clock).append(actor="a", stage=Stage.REVIEW, action="x")
+
+
+def test_mid_log_damage_blocks_append(tmp_path: Path, clock: Clock) -> None:
+    """Finding 10: append verifies the whole chain, not only the last line."""
+    log = make_log(tmp_path, clock, n=3)
+    content = lines(log)
+    content[0] = content[0].replace('"alice"', '"mallory"')
+    write_lines(log, content)
+    fresh = AuditLog(log.path, clock=clock)
+    with pytest.raises(AuditError, match="fails verification"):
+        fresh.append(actor="alice", stage=Stage.REVIEW, action="review.note")
+    # The same object, which had already verified the log, notices the file changed.
+    with pytest.raises(AuditError, match="fails verification"):
+        log.append(actor="alice", stage=Stage.REVIEW, action="review.note")

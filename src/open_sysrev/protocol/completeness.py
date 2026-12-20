@@ -1,15 +1,33 @@
 """Which protocol items are filled, mapped to PRISMA-P 2015 items and PROSPERO fields.
 
-A protocol can be saved and validated while incomplete. ``lock`` requires every item
-marked ``required_for_lock``; the rest are reported as recommended.
+Two separate checks:
+
+* **Lock readiness** (``required_for_lock``) is open-sysrev's gate for ``sysrev protocol
+  lock``. It requires every PRISMA-P 2015 item from 6 to 17 except the conditional ones
+  (15c "if planned", 15d "if quantitative synthesis is not appropriate"), plus title,
+  named contact, review team, competing interests, condition, and PICO elements.
+  Administrative items 2, 3b, 5a and 5c are recommended, not required.
+* **Registration readiness** (``for_registration``) is a *provisional* check for a
+  PROSPERO submission. The list follows the fields marked mandatory on the pre-2025
+  PROSPERO form. PROSPERO revised its form in 2025 and this list has **not** been
+  verified against the revised form, so a "ready" result is a prompt to check the live
+  form, not a guarantee that PROSPERO will accept the record.
+
+A protocol can be saved and validated while incomplete.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from open_sysrev.protocol.schema import OutcomeKind, Protocol
+from open_sysrev.protocol.schema import OutcomeKind, Protocol, ReviewStage
+
+#: Shown wherever registration readiness is reported.
+REGISTRATION_CAVEAT = (
+    "provisional: based on the pre-2025 PROSPERO form, not verified against the 2025 "
+    "revision; check the live form before submitting"
+)
 
 
 def _text(value: str | None) -> bool:
@@ -24,6 +42,7 @@ class Item:
     path: str  # where to fill it in protocol.yaml
     required_for_lock: bool
     filled: Callable[[Protocol], bool]
+    for_registration: bool = False  # provisional, see module docstring
 
 
 def _primary_outcomes(p: Protocol) -> bool:
@@ -41,6 +60,12 @@ def _contact(p: Protocol) -> bool:
 
 def _contact_email(p: Protocol) -> bool:
     return any(a.contact and _text(a.email) for a in p.authors)
+
+
+def _risk_of_bias(p: Protocol) -> bool:
+    # PRISMA-P 14: methods, the level (study and/or outcome), and use in synthesis.
+    rob = p.risk_of_bias
+    return bool(rob.tools) and _text(rob.level) and _text(rob.use_in_synthesis)
 
 
 ITEMS: tuple[Item, ...] = (
@@ -184,7 +209,7 @@ ITEMS: tuple[Item, ...] = (
         "10",
         "Search strategy",
         "search.draft_strategy",
-        False,
+        True,
         lambda p: _text(p.search.draft_strategy),
     ),
     Item(
@@ -192,7 +217,7 @@ ITEMS: tuple[Item, ...] = (
         "11a",
         None,
         "study_records.data_management",
-        False,
+        True,
         lambda p: _text(p.study_records.data_management),
     ),
     Item(
@@ -211,7 +236,7 @@ ITEMS: tuple[Item, ...] = (
         True,
         lambda p: _text(p.study_records.data_collection_process),
     ),
-    Item("Data items", "12", None, "data_items", False, lambda p: bool(p.data_items)),
+    Item("Data items", "12", None, "data_items", True, lambda p: bool(p.data_items)),
     Item("Primary outcome(s)", "13", "Main outcome(s)", "outcomes", True, _primary_outcomes),
     Item(
         "Effect measures for primary outcomes",
@@ -230,12 +255,12 @@ ITEMS: tuple[Item, ...] = (
         lambda p: any(o.kind is OutcomeKind.SECONDARY for o in p.outcomes),
     ),
     Item(
-        "Risk of bias tools",
+        "Risk of bias: tools, level and use in synthesis",
         "14",
         "Risk of bias (quality) assessment",
-        "risk_of_bias.tools",
+        "risk_of_bias.tools, .level, .use_in_synthesis",
         True,
-        lambda p: bool(p.risk_of_bias.tools),
+        _risk_of_bias,
     ),
     Item(
         "Synthesis plan",
@@ -266,7 +291,7 @@ ITEMS: tuple[Item, ...] = (
         "16",
         None,
         "synthesis.meta_biases",
-        False,
+        True,
         lambda p: _text(p.synthesis.meta_biases),
     ),
     Item(
@@ -290,7 +315,53 @@ ITEMS: tuple[Item, ...] = (
         lambda p: _text(p.dissemination_plans),
     ),
     Item("Keywords", None, "Keywords", "keywords", False, lambda p: bool(p.keywords)),
+    Item(
+        "Type and method of review",
+        None,
+        "Type and method of review",
+        "registration.review_type",
+        False,
+        lambda p: _text(p.registration.review_type),
+    ),
+    Item(
+        "Stage of review at submission",
+        None,
+        "Stage of review at time of submission",
+        "registration.stages_started",
+        False,
+        lambda p: p.registration.stages_started is not None,
+    ),
 )
+
+#: Fields treated as mandatory for PROSPERO (pre-2025 form; unverified for 2025).
+_REGISTRATION_FIELDS = frozenset(
+    {
+        "Review title",
+        "Anticipated or actual start date",
+        "Anticipated completion date",
+        "Stage of review at time of submission",
+        "Named contact",
+        "Named contact email",
+        "Review team members and affiliations",
+        "Funding sources/sponsors",
+        "Conflicts of interest",
+        "Review question",
+        "Searches",
+        "Condition or domain being studied",
+        "Participants/population",
+        "Intervention(s), exposure(s)",
+        "Comparator(s)/control",
+        "Types of study to be included",
+        "Main outcome(s)",
+        "Data extraction (selection and coding)",
+        "Risk of bias (quality) assessment",
+        "Strategy for data synthesis",
+        "Type and method of review",
+        "Language",
+        "Country",
+    }
+)
+ITEMS = tuple(replace(i, for_registration=i.prospero in _REGISTRATION_FIELDS) for i in ITEMS)
 
 
 @dataclass(frozen=True)
@@ -302,6 +373,7 @@ class ItemStatus:
 @dataclass(frozen=True)
 class CompletenessReport:
     statuses: tuple[ItemStatus, ...]
+    notes: tuple[str, ...] = ()  # registration warnings
 
     @property
     def missing_required(self) -> list[Item]:
@@ -315,6 +387,29 @@ class CompletenessReport:
     def ready_to_lock(self) -> bool:
         return not self.missing_required
 
+    @property
+    def missing_for_registration(self) -> list[Item]:
+        """Provisional; see :data:`REGISTRATION_CAVEAT`."""
+        return [s.item for s in self.statuses if s.item.for_registration and not s.filled]
+
+    @property
+    def ready_for_registration(self) -> bool:
+        """Provisional; see :data:`REGISTRATION_CAVEAT`."""
+        return not self.missing_for_registration and not self.registration_notes
+
+    @property
+    def registration_notes(self) -> list[str]:
+        return list(self.notes)
+
 
 def check_completeness(protocol: Protocol) -> CompletenessReport:
-    return CompletenessReport(tuple(ItemStatus(i, bool(i.filled(protocol))) for i in ITEMS))
+    notes: list[str] = []
+    started = protocol.registration.stages_started or []
+    if ReviewStage.DATA_EXTRACTION in started:
+        notes.append(
+            "Data extraction has already started. PROSPERO has not accepted registrations "
+            "made after data extraction began (pre-2025 rule; check the current policy)."
+        )
+    return CompletenessReport(
+        tuple(ItemStatus(i, bool(i.filled(protocol))) for i in ITEMS), tuple(notes)
+    )

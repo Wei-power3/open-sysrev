@@ -12,6 +12,11 @@ import yaml
 
 COMPLETE_PROTOCOL: dict[str, Any] = {
     "title": "Exercise therapy for knee osteoarthritis: a systematic review protocol",
+    "registration": {
+        "review_type": "Intervention review",
+        "stages_started": ["preliminary_searches"],
+        "stages_completed": [],
+    },
     "authors": [
         {
             "name": "Jane Doe",
@@ -63,11 +68,16 @@ COMPLETE_PROTOCOL: dict[str, Any] = {
         },
         {"id": "O2", "name": "Adverse events", "kind": "secondary"},
     ],
-    "risk_of_bias": {"tools": [{"tool": "rob2", "applies_to": ["rct"]}], "level": "outcome"},
+    "risk_of_bias": {
+        "tools": [{"tool": "rob2", "applies_to": ["rct"]}],
+        "level": "outcome",
+        "use_in_synthesis": "Sensitivity analysis excluding trials at high risk of bias.",
+    },
     "synthesis": {
         "criteria_for_pooling": "Pool when two or more trials report the outcome.",
         "model": "random_effects",
         "subgroup_analyses": ["Supervised vs unsupervised exercise"],
+        "meta_biases": "Funnel plot and Egger test when ten or more trials are pooled.",
     },
     "certainty": {"approach": "GRADE", "outcomes": ["O1"]},
 }

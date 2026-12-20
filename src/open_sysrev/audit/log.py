@@ -10,6 +10,10 @@ be detected against a head hash recorded somewhere else (a git commit, a report,
 registry entry); pass it to :meth:`AuditLog.verify` as ``expect_head``. See
 ``docs/adr/0002-audit-hash-chain.md``.
 
+Lines are separated by ``\n`` only. Event text is written as UTF-8 without escaping
+non-ASCII characters, so a string may legitimately contain U+2028, U+2029 or U+0085;
+every reader here splits the raw bytes on ``\n`` and never uses ``str.splitlines``.
+
 The log assumes a single writer at a time. It is not safe for concurrent appends from
 several processes.
 """
@@ -172,6 +176,9 @@ class AuditLog:
     def __init__(self, path: Path | str, clock: Callable[[], datetime] = utc_now) -> None:
         self.path = Path(path)
         self._clock = clock
+        # (size, mtime_ns, head hash) of the file when this object last verified the
+        # whole chain or appended to it; lets repeated appends skip re-verifying.
+        self._verified: tuple[int, int, str | None] | None = None
 
     # -- writing -------------------------------------------------------------------
 
@@ -194,11 +201,23 @@ class AuditLog:
     ) -> AuditEvent:
         """Append one event and return it.
 
-        Refuses to append if the log is missing or its last line is not an intact event,
-        so a damaged log is never silently extended.
+        Before the first append through this object, and again whenever the file has
+        changed since this object last verified or wrote it (different size or
+        modification time), the whole chain is verified; the append is refused if
+        :meth:`verify` reports any error. A damaged log is therefore not extended by this
+        class. (A same-size, same-mtime edit made between two appends by another program
+        is not re-checked until the next full :meth:`verify`.)
         """
         if not self.path.exists():
             raise AuditError(f"audit log {self.path} does not exist (run 'sysrev init')")
+        if self._verified is None or self._verified[:2] != self._stat():
+            report = self.verify()
+            if not report.ok:
+                first = report.errors[0]
+                raise AuditError(
+                    f"{self.path} fails verification ({first}); "
+                    "run 'sysrev audit verify' and repair the log before appending"
+                )
         head = self.head()
         seq = 0 if head is None else head.seq + 1
         prev_hash = GENESIS_HASH if head is None else head.hash
@@ -226,7 +245,12 @@ class AuditLog:
             fh.write(line)
             fh.flush()
             os.fsync(fh.fileno())
+        self._verified = (*self._stat(), event.hash)
         return event
+
+    def _stat(self) -> tuple[int, int]:
+        st = self.path.stat()
+        return st.st_size, st.st_mtime_ns
 
     # -- reading -------------------------------------------------------------------
 
@@ -243,10 +267,10 @@ class AuditLog:
                 f"{self.path} does not end with a newline (interrupted write?); "
                 "run 'sysrev audit verify' before appending"
             )
-        last = raw.rstrip(b"\n").rsplit(b"\n", 1)[-1].decode("utf-8")
+        last_bytes = raw.rstrip(b"\n").rsplit(b"\n", 1)[-1]
         try:
-            event = AuditEvent.model_validate_json(last)
-        except ValidationError as exc:
+            event = AuditEvent.model_validate_json(last_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValidationError) as exc:
             raise AuditError(f"last line of {self.path} is not a valid event: {exc}") from exc
         if event.compute_hash() != event.hash:
             raise AuditError(f"last event in {self.path} fails its hash check")
@@ -254,14 +278,13 @@ class AuditLog:
 
     def events(self) -> Iterator[AuditEvent]:
         """Iterate over events without verifying the chain (use :meth:`verify` for that)."""
-        with self.path.open(encoding="utf-8") as fh:
-            for number, line in enumerate(fh, start=1):
-                if not line.strip():
-                    continue
-                try:
-                    yield AuditEvent.model_validate_json(line)
-                except ValidationError as exc:
-                    raise AuditError(f"{self.path}:{number}: invalid event: {exc}") from exc
+        for number, line in enumerate(_lines(self.path.read_bytes()), start=1):
+            if not line.strip():
+                continue
+            try:
+                yield AuditEvent.model_validate_json(line.decode("utf-8"))
+            except (UnicodeDecodeError, ValidationError) as exc:
+                raise AuditError(f"{self.path}:{number}: invalid event: {exc}") from exc
 
     def verify(self, expect_head: str | None = None) -> VerificationReport:
         """Check every event and the hash chain; never raises for a damaged log."""
@@ -273,14 +296,25 @@ class AuditLog:
         expected_prev: str | None = GENESIS_HASH
         expected_seq = 0
         last_time: datetime | None = None
-        raw = self.path.read_bytes()
+        try:
+            raw = self.path.read_bytes()
+        except OSError as exc:
+            report.errors.append(VerificationIssue(0, f"cannot read {self.path}: {exc}"))
+            return report
         if raw and not raw.endswith(b"\n"):
             report.errors.append(
                 VerificationIssue(0, "file does not end with a newline (interrupted write?)")
             )
-        for number, line in enumerate(raw.decode("utf-8").splitlines(), start=1):
-            if not line.strip():
+        for number, line_bytes in enumerate(_lines(raw), start=1):
+            if not line_bytes.strip():
                 report.errors.append(VerificationIssue(number, "blank line inside the log"))
+                continue
+            try:
+                line = line_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                report.errors.append(VerificationIssue(number, f"not valid UTF-8: {exc}"))
+                expected_prev = None
+                expected_seq += 1
                 continue
             try:
                 payload = json.loads(line)
@@ -327,6 +361,16 @@ class AuditLog:
                 )
             )
         return report
+
+
+def _lines(raw: bytes) -> list[bytes]:
+    """Split on ``\n`` only (never on other Unicode line breaks)."""
+    if not raw:
+        return []
+    parts = raw.split(b"\n")
+    if raw.endswith(b"\n"):
+        parts.pop()
+    return parts
 
 
 def _tail(path: Path, chunk: int = 65536) -> bytes:

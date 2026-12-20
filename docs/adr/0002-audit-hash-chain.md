@@ -24,9 +24,15 @@ control their own machines, and accountability ultimately rests on them (RAISE).
 3. **Hashes, not payloads.** Events carry `inputs_hash` / `outputs_hash` and small `details`.
    Large artefacts (LLM responses, protocol snapshots, later full texts) are stored
    separately, content-addressed, and referenced by hash.
-4. **Append discipline.** Appends are flushed and fsynced. An append first checks that the
-   last line is a complete event with a correct hash and refuses otherwise, so a damaged log
-   is never silently extended.
+4. **Append discipline.** Appends are flushed and fsynced. Before the first append through an
+   `AuditLog` object, and again whenever the file's size or modification time has changed
+   since that object last verified or wrote it, the whole chain is verified and the append
+   is refused on any error. Repeated appends from one process therefore stay cheap. A
+   same-size, same-mtime edit made by another program between two appends is not re-checked
+   until the next full `verify`.
+   Lines are separated by `\n` only; readers split the raw bytes on `\n` and decode each line
+   separately, so text containing U+2028, U+2029 or U+0085 (common in PDF extracts) is not
+   mistaken for a line break, and an undecodable line is reported, not raised.
 5. **Verification.** `sysrev audit verify` reports every problem with its line number and
    prints the head hash. It never stops at the first error.
 6. **Truncation.** Deleting events from the *end* leaves a valid shorter chain. This cannot
@@ -52,7 +58,9 @@ control their own machines, and accountability ultimately rests on them (RAISE).
 
 ## Consequences
 
-- Any accidental or deliberate edit to past events is detectable, and the line is named.
+- Any accidental edit to past events is detectable, and the line is named. A deliberate edit
+  is detectable unless every later event is rewritten too; an external head anchor exposes
+  that.
 - Trailing truncation requires an external anchor to detect; this is documented.
 - Someone with write access can rebuild an entirely new valid chain; only an external anchor
   (git history, a published head hash) exposes that. The log is evidence of process, not a

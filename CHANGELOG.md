@@ -23,6 +23,16 @@ All notable changes to this project are documented here. The format follows
     on-disk response cache; audit logging of every call; structured output with pydantic
     validation and bounded retries. Default model `anthropic/claude-opus-5-5`.
   - CLI: `sysrev init`, `sysrev protocol validate|lock|amend|export`, `sysrev audit verify`.
+  - QC review fixes (PR #2): credentials redacted from the audit log, cache and error text;
+    cache entries no longer store prompt messages, are namespaced by provider and endpoint,
+    and are replayed only when the audit log recorded the same response hash; every
+    provider failure and cache-write failure is logged; `sysrev init` git-ignores
+    `llm_cache/`. The lock gate now requires every non-conditional PRISMA-P item from 6 to
+    17; a separate, provisional PROSPERO registration-readiness check (stage of review,
+    review type, dates, contact e-mail; unverified against the 2025 form) is reported by
+    `validate` and the export. The audit log splits lines on `\n` only (Unicode line
+    separators in text no longer break verification), reports undecodable lines instead of
+    raising, and verifies the whole chain before appending.
   - Docs: user guide for protocol and audit log; ADR-0002 (hash-chained audit log);
     ADR-0003 (LLM adapter); architecture and status updates.
   - Runtime dependencies: `pydantic>=2.6`, `pyyaml>=6`. CI enforces 90% test coverage.

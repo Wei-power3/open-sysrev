@@ -1,9 +1,13 @@
 """The LLM client: prompt rendering, caching, audit logging and structured output.
 
 Every call, whether answered by the provider or from the cache, writes one ``llm.call``
-event to the audit log with the model id, prompt id/version/hash, parameters, token
-counts and the response hash. Response bodies are stored in the cache (content-addressed),
-not in the audit log.
+event to the audit log with the model id, prompt id/version/hash, parameters (secrets
+redacted), token counts and the response hash. A provider failure of any kind writes an
+``llm.error`` event (exception type and a sanitised, truncated message) before it is
+re-raised. Response bodies are stored in the cache, not in the audit log; a cache entry
+is replayed only if the audit log recorded the same response hash for its key, otherwise
+an ``llm.cache_rejected`` event is written and the provider is called again. A failed
+cache write does not lose the call: it is still logged, with ``cache_error``.
 """
 
 from __future__ import annotations
@@ -21,7 +25,8 @@ from open_sysrev.audit.hashing import hash_value
 from open_sysrev.audit.log import AuditEvent, AuditLog, Stage, ai_actor
 from open_sysrev.llm.cache import ResponseCache, cache_key
 from open_sysrev.llm.prompts import Prompt
-from open_sysrev.llm.types import LLMRequest, LLMResponse, Message, Provider, ProviderError
+from open_sysrev.llm.redact import redact_params, sanitize_text, secret_values
+from open_sysrev.llm.types import LLMRequest, LLMResponse, Message, Provider
 
 #: Tested default. LiteLLM ``provider/model`` form; override per call, per client, or with
 #: the SYSREV_LLM_MODEL environment variable.
@@ -83,6 +88,9 @@ class LLMClient:
         self.cache = cache
         self.model = model or default_model()
         self.params = dict(DEFAULT_PARAMS if params is None else params)
+        #: Cache namespace: backend plus endpoint identity, never credentials.
+        self.provider_namespace: str = getattr(provider, "cache_namespace", None) or provider.name
+        self._recorded: dict[str, str] = {}
 
     # -- plain text -----------------------------------------------------------------
 
@@ -175,6 +183,18 @@ class LLMClient:
 
     # -- internals ------------------------------------------------------------------
 
+    def _recorded_response_hash(self, key: str) -> str | None:
+        """Response hash the audit log recorded for ``key``, if any (the trusted copy)."""
+        if key not in self._recorded:
+            self._recorded = {
+                e.details["cache_key"]: e.details["response_hash"]
+                for e in self.audit.events()
+                if e.action == "llm.call"
+                and isinstance(e.details.get("cache_key"), str)
+                and isinstance(e.details.get("response_hash"), str)
+            }
+        return self._recorded.get(key)
+
     def _call(
         self,
         prompt: Prompt,
@@ -188,44 +208,78 @@ class LLMClient:
     ) -> LLMResult:
         merged = {**self.params, **(params or {})}
         request = LLMRequest(model=model or self.model, messages=tuple(messages), params=merged)
-        key = cache_key(request, prompt, inputs)
+        # Everything written down (key, hashes, audit details, cache) uses the redacted
+        # copy; only the provider sees the real parameters.
+        recorded = request.model_copy(update={"params": redact_params(merged)})
+        secrets = secret_values(merged)
+        key = cache_key(recorded, prompt, inputs, self.provider_namespace)
         actor = ai_actor(request.model)
+        inputs_hash = recorded.request_hash()
         details: dict[str, Any] = {
             "provider": self.provider.name,
+            "provider_namespace": self.provider_namespace,
             "model": request.model,
             "prompt_id": prompt.id,
             "prompt_version": prompt.version,
             "prompt_hash": prompt.hash,
-            "params": merged,
+            "params": recorded.params,
             "template_inputs_hash": hash_value({k: str(v) for k, v in inputs.items()}),
             "cache_key": key,
             **(extra_details or {}),
         }
 
-        cached = self.cache.get(key) if self.cache is not None else None
-        if cached is not None:
-            response, hit = cached, True
-        else:
+        response: LLMResponse | None = None
+        if self.cache is not None:
+            found = self.cache.lookup(key)
+            problem = found.problem
+            if found.response is not None:
+                trusted = self._recorded_response_hash(key)
+                if trusted is None:
+                    problem = "no llm.call event in the audit log records this entry"
+                elif trusted != found.response.response_hash():
+                    problem = "response differs from the one recorded in the audit log"
+                else:
+                    response = found.response
+            if problem is not None:
+                self.audit.append(
+                    actor=actor,
+                    stage=stage,
+                    action="llm.cache_rejected",
+                    inputs_hash=inputs_hash,
+                    details={"cache_key": key, "reason": problem},
+                )
+
+        hit = response is not None
+        extra: dict[str, Any] = {}
+        if response is None:
             try:
                 response = self.provider.complete(request)
-            except ProviderError as exc:
+            except Exception as exc:
                 self.audit.append(
                     actor=actor,
                     stage=stage,
                     action="llm.error",
-                    inputs_hash=request.request_hash(),
-                    details={**details, "error": str(exc)[:1000]},
+                    inputs_hash=inputs_hash,
+                    details={
+                        **details,
+                        "error_type": type(exc).__name__,
+                        "error": sanitize_text(str(exc), secrets),
+                    },
                 )
                 raise
-            hit = False
             if self.cache is not None:
-                self.cache.put(key, request, response)
+                try:
+                    self.cache.put(
+                        key, recorded, response, provider=self.provider_namespace, prompt=prompt
+                    )
+                except Exception as exc:  # the response is paid for: audit it regardless
+                    extra["cache_error"] = sanitize_text(f"{type(exc).__name__}: {exc}", secrets)
 
         event = self.audit.append(
             actor=actor,
             stage=stage,
             action="llm.call",
-            inputs_hash=request.request_hash(),
+            inputs_hash=inputs_hash,
             outputs_hash=response.response_hash(),
             details={
                 **details,
@@ -235,8 +289,10 @@ class LLMClient:
                 "output_tokens": response.output_tokens,
                 "finish_reason": response.finish_reason,
                 "response_hash": response.response_hash(),
+                **extra,
             },
         )
+        self._recorded[key] = response.response_hash()
         return LLMResult(response=response, cache_hit=hit, cache_key=key, event=event)
 
 

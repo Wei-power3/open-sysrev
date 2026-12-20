@@ -29,6 +29,7 @@ from open_sysrev.protocol import (
     check_completeness,
     export_prospero_markdown,
 )
+from open_sysrev.protocol.completeness import REGISTRATION_CAVEAT
 from open_sysrev.review_folder import ReviewFolder, ReviewFolderError
 
 ACTOR_ENV = "SYSREV_ACTOR"
@@ -165,6 +166,13 @@ def _cmd_validate(args: argparse.Namespace) -> int:
             print(f"  - {item.label} ({item.path})")
     if report.ready_to_lock and not protocol.lock:
         print("Ready to lock: run 'sysrev protocol lock'.")
+    print(f"PROSPERO registration readiness ({REGISTRATION_CAVEAT}):")
+    if report.ready_for_registration:
+        print("  no missing fields found")
+    for item in report.missing_for_registration:
+        print(f"  - missing: {item.prospero} ({item.path})")
+    for note in report.registration_notes:
+        print(f"  - {note}")
     if args.require_complete and not report.ready_to_lock:
         return 1
     return 0

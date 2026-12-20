@@ -12,7 +12,25 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
+from open_sysrev.audit.hashing import hash_value
+from open_sysrev.llm.redact import sanitize_text, secret_values
 from open_sysrev.llm.types import LLMRequest, LLMResponse, ProviderError
+
+#: Settings that change *which* backend answers. They go into the cache namespace (as a
+#: hash, so endpoint URLs are not written out); transport settings such as ``timeout``
+#: do not.
+_IDENTITY_KWARGS = (
+    "api_base",
+    "base_url",
+    "api_version",
+    "custom_llm_provider",
+    "deployment_id",
+    "organization",
+    "region_name",
+    "aws_region_name",
+    "vertex_project",
+    "vertex_location",
+)
 
 
 class LiteLLMProvider:
@@ -20,8 +38,9 @@ class LiteLLMProvider:
 
     def __init__(self, **completion_kwargs: Any) -> None:
         """``completion_kwargs`` are passed to every ``litellm.completion`` call
-        (e.g. ``api_base``, ``timeout``). They are transport settings, not generation
-        parameters, and are not part of the cache key."""
+        (e.g. ``api_base``, ``timeout``). Endpoint settings (``api_base`` and similar)
+        are part of the cache namespace, so two endpoints never share cache entries;
+        credentials are not, and are scrubbed from error messages."""
         try:
             self._litellm: Any = importlib.import_module("litellm")
         except ImportError as exc:
@@ -29,6 +48,10 @@ class LiteLLMProvider:
                 "LiteLLM is not installed. Install it with: pip install 'open-sysrev[litellm]'"
             ) from exc
         self._kwargs = completion_kwargs
+        identity = {
+            k: str(completion_kwargs[k]) for k in _IDENTITY_KWARGS if k in completion_kwargs
+        }
+        self.cache_namespace = f"litellm:{hash_value(identity)[:16]}" if identity else "litellm"
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         try:
@@ -39,7 +62,9 @@ class LiteLLMProvider:
                 **self._kwargs,
             )
         except Exception as exc:  # LiteLLM raises many provider-specific types
-            raise ProviderError(f"{type(exc).__name__}: {exc}") from exc
+            secrets = secret_values(request.params) + secret_values(self._kwargs)
+            message = sanitize_text(f"{type(exc).__name__}: {exc}", secrets)
+            raise ProviderError(message) from exc
         return _to_response(raw, request.model)
 
 
