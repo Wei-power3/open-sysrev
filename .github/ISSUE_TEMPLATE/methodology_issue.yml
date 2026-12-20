@@ -1,0 +1,23 @@
+name: Methodology issue
+description: The tool or its documentation does not meet a stated methodological standard, or a citation is wrong.
+labels: [methodology]
+body:
+  - type: textarea
+    id: issue
+    attributes:
+      label: What is wrong?
+      description: Point to the file, section or behaviour.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: The standard, guidance or paper that supports your point, with a full reference.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact on a review
+      description: How could this affect the validity or reporting of a systematic review?
