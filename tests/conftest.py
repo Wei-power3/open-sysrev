@@ -14,7 +14,7 @@ COMPLETE_PROTOCOL: dict[str, Any] = {
     "title": "Exercise therapy for knee osteoarthritis: a systematic review protocol",
     "registration": {
         "review_type": "Intervention review",
-        "stages_started": ["preliminary_searches"],
+        "stages_started": ["pilot_work"],
         "stages_completed": [],
     },
     "authors": [

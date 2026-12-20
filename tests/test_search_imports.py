@@ -189,3 +189,55 @@ def test_numbered_strategy() -> None:
     assert any("line 7" in f.message for f in findings)
     assert all(f.severity is Severity.ERROR for f in findings)
     assert str(findings[0]) == "error: line 2: line numbered 3, expected 2"
+
+
+# --- strict delimited files (QC finding 6) ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("Title,Year\nA trial,2020,extra\n", "row 2 has 3 cells"),
+        ("Title,Year,Journal\nA trial,2020\n", "row 2 has 2 cells"),
+        ("Title,title\nA,B\n", "duplicate column name"),
+        ('Title,Year\n"A "bad" trial,2020\n', "malformed delimited file"),
+    ],
+)
+def test_malformed_rows_are_rejected(text: str, message: str) -> None:
+    with pytest.raises(ExportFileError, match=message):
+        parse_csv(text, source_db="X", key_prefix="S001")
+
+
+def test_quoted_multiline_fields_and_tsv_headers_with_commas() -> None:
+    text = 'Title,Abstract\n"A trial","First line\nsecond line, with comma"\n'
+    records, _ = parse_csv(text, source_db="X", key_prefix="S001")
+    assert records[0].abstract == "First line second line, with comma"
+    tsv = "Article Title\tAuthors, full names\tPublication Year\nA trial\tDoe, J\t2020\n"
+    records, notes = parse_csv(tsv, source_db="WoS", key_prefix="S001")
+    assert records[0].title == "A trial"
+    assert records[0].year == 2020
+    assert any("Authors, full names" in n for n in notes)
+
+
+# --- MEDLINE record boundaries (QC finding 8) ----------------------------------------------
+
+
+def test_nbib_records_without_pmid_are_not_merged() -> None:
+    text = (
+        "PMID- 90000001\nTI  - First record\nDP  - 2021\n\n"
+        "TI  - Second record without a PMID\nDP  - 2020\n\n"
+        "TI  - Third record without a PMID\nDP  - 2019\n"
+    )
+    records, notes = parse_nbib(text, source_db="X", key_prefix="S001")
+    assert [r.title for r in records] == [
+        "First record",
+        "Second record without a PMID",
+        "Third record without a PMID",
+    ]
+    assert "2 record(s) have no PMID" in notes
+
+
+def test_nbib_records_run_together_are_refused() -> None:
+    text = "PMID- 1\nTI  - First\nTI  - Second record, no separator\n"
+    with pytest.raises(ExportFileError, match="second TI in one record"):
+        parse_nbib(text, source_db="X", key_prefix="S001")

@@ -48,7 +48,8 @@ my-review/
   manifest.json        # package/Python/platform/dependency versions, seeds, protocol hash
   protocol_history/    # canonical JSON snapshot of each locked version (v1.json, v2.json, ...)
   llm_cache/           # recorded LLM responses, content-addressed (created on first use)
-  search/runs/S001.jsonl  # normalised records of each search or import (Phase 2)
+  search/runs/S001.jsonl  # full normalised records of each search; git-ignored (Phase 2)
+  search/runs/S001.index.jsonl  # record ids and hashes; committed (Phase 2)
   search/raw/          # raw API pages and import copies; git-ignored (copyright)
   dedup/D001.json      # each deduplication run: groups, merges, queue, counts (Phase 2)
 ```
@@ -167,13 +168,18 @@ See the [search and deduplication guide](user-guide/search-and-dedup.md) and
 - **Imports** (`search/imports.py`): RIS, MEDLINE/NBIB, CSV/TSV, with tolerant parsing and
   every skipped line or column reported.
 - **Search log** (`search/log.py`): derived from `search.run` / `search.import` events, so it
-  cannot drift from the audit log. Records files are checked against their hash whenever
-  they are read.
+  cannot drift from the audit log. Each run writes full records (git-ignored, for copyright)
+  and a slim index of ids and hashes (committed); both hashes are in the event, and both are
+  checked whenever they are read (`sysrev search verify`).
+- **Paging guard** (`connectors/base.py: Pager`): tracks source ids and continuation tokens;
+  repeated tokens, pages with nothing new or repeated ids make a run incomplete, and a
+  missing total is unknown, never zero.
 - **PRISMA-S** (`search/prisma_s.py`): assesses the 16 items from the log and from
   `search.declare` events. **Syntax checks** (`search/syntax.py`) and the **PRESS
   worksheet** (`search/press.py`) support, but never replace, human peer review.
 - **Deduplication** (`search/dedup.py`, `search/dedup_log.py`): rule-based, deterministic,
-  union-find with cannot-link constraints from human `separate` decisions; see ADR-0004.
+  union-find with cannot-link constraints from human `separate` decisions, and identifier
+  and register/publication checks across whole groups; see ADR-0004.
 
 ## Data flow (planned)
 

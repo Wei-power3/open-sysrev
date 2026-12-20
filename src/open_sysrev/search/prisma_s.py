@@ -157,32 +157,37 @@ def assess(
             else:
                 basis = "no searches recorded"
         elif number == 3:
-            registries = {
+            # Every register the protocol plans must be in the log, or explained by a person.
+            registries = sorted(
                 s.name for s in protocol.information_sources if s.type is SourceType.TRIAL_REGISTER
-            }
+            )
+            logged = {e.database.casefold() for e in entries}
             searched = sorted(
                 {
                     e.database
                     for e in entries
-                    if e.database in registries or e.details.get("connector") == "clinicaltrials"
+                    if e.database.casefold() in {r.casefold() for r in registries}
+                    or e.details.get("connector") == "clinicaltrials"
                 }
             )
-            if searched:
-                status, report, basis = (
-                    Status.MET,
-                    "Registries searched: " + "; ".join(searched) + ".",
-                    "audit log",
-                )
-                if declared and declared[0] is Status.MET:
-                    report += " " + declared[1]
-            elif declared:
-                status, report, basis = declared
-            elif registries:
+            missing = [r for r in registries if r.casefold() not in logged]
+            report = "Registries searched: " + "; ".join(searched) + "." if searched else ""
+            if declared:
+                status, text, basis = declared
+                report = f"{report} {text}".strip()
+                if missing:
+                    basis += f"; not in the search log: {', '.join(missing)}"
+            elif searched and not missing:
+                status, basis = Status.MET, "audit log"
+            elif missing:
                 basis = (
-                    "protocol lists registries ("
-                    + ", ".join(sorted(registries))
-                    + ") but none is in the search log"
+                    "protocol lists registries not in the search log ("
+                    + ", ".join(missing)
+                    + "); search them, or explain: "
+                    + need.format(n=3)
                 )
+            elif searched:
+                status, basis = Status.MET, "audit log"
         elif number == 8:
             if entries:
                 status = Status.MET
@@ -209,14 +214,16 @@ def assess(
                     "limits with a justification: " + need.format(n=9)
                 )
         elif number == 10:
+            # A label in the log is not a citation: a person names and cites each published
+            # filter and says whether it was modified.
             used = sorted({f for e in entries for f in e.filters})
             if declared:
                 status, report, basis = declared
             elif used:
-                status, report, basis = (
-                    Status.MET,
-                    "Search filters used: " + "; ".join(used) + ".",
-                    "protocol strategies (citations as written there)",
+                report = "Filters recorded in the strategies: " + "; ".join(used) + "."
+                basis = (
+                    "cite each published filter and say whether it was modified: "
+                    + need.format(n=10)
                 )
         elif number == 12:
             repeated = sorted(s for s, runs in by_strategy.items() if len(runs) > 1)
@@ -273,7 +280,14 @@ def assess(
                     "pairs decided by a person). See docs/adr/0004-deduplication.md."
                 )
                 basis = "audit log (dedup.run)"
-                if last.get("pending_review"):
+                current = {e.run_id: e.records_hash for e in entries}
+                if last.get("searches") != current:
+                    status = Status.UNMET
+                    basis += (
+                        "; the last deduplication run does not cover the current searches "
+                        "(searches added or changed since): run 'sysrev dedup run' again"
+                    )
+                elif last.get("pending_review"):
                     status = Status.UNMET
                     basis += f"; {last['pending_review']} pair(s) still await human review"
             else:

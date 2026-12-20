@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from open_sysrev.search.connectors.base import Connector, ConnectorError, SearchResult
+from open_sysrev.search.connectors.base import (
+    Connector,
+    ConnectorError,
+    Pager,
+    SearchResult,
+    reported_total,
+)
 from open_sysrev.search.http import loggable_params
 from open_sysrev.search.records import Record, make_record
 
@@ -64,38 +70,46 @@ class EuropePMCConnector(Connector):
             params["email"] = self.config.contact_email
         records: list[Record] = []
         pages: list[bytes] = []
+        notes: list[str] = []
+        pager = Pager()
         cursor = "*"
         total: int | None = None
-        first_request = dict(params, cursorMark="*")
+        first = True
         while True:
             response = self.client.get(ENDPOINT, dict(params, cursorMark=cursor))
             pages.append(response.body)
             data = response.json()
             if not isinstance(data, dict) or "resultList" not in data:
                 raise ConnectorError("Europe PMC response has no 'resultList'")
-            if total is None:
-                total = int(data.get("hitCount", 0))
+            if first:
+                total = reported_total(data.get("hitCount"))
+                first = False
             items = data["resultList"].get("result", [])
-            for item in items:
-                if max_records is not None and len(records) >= max_records:
-                    break
-                records.append(parse_europepmc(item, self._key(key_prefix, len(records))))
+            room = None if max_records is None else max_records - len(records)
+            page = [
+                parse_europepmc(item, self._key(key_prefix, len(records) + i))
+                for i, item in enumerate(items[:room] if room is not None else items)
+            ]
+            fresh = pager.add_page(page)
+            records.extend(page)
             next_cursor = data.get("nextCursorMark")
-            done = (
+            if (
                 not items
+                or not fresh
                 or not next_cursor
-                or next_cursor == cursor
-                or len(records) >= (total or 0)
+                or next_cursor == cursor  # Europe PMC repeats the cursor on the last page
+                or (total is not None and len(records) >= total)
                 or (max_records is not None and len(records) >= max_records)
-            )
-            if done:
+                or pager.token_repeated(str(next_cursor))
+            ):
                 break
             cursor = str(next_cursor)
         return SearchResult(
             records=records,
             reported_total=total,
-            complete=len(records) == total,
-            request=loggable_params(first_request),
+            complete=pager.complete(len(records), total, notes),
+            request=loggable_params(dict(params, cursorMark="*")),
             endpoint=ENDPOINT,
             raw_pages=pages,
+            notes=notes,
         )

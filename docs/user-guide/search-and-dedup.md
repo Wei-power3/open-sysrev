@@ -44,6 +44,9 @@ translate queries between databases: translation needs a searcher's judgement (s
 headings, field codes and operators differ), so each translation is a strategy in its own
 right.
 
+`parameters` must not hold API keys, tokens or e-mail addresses: the protocol is shared and
+hashed, so validation refuses them. Put them in the search configuration (section 3).
+
 Strategies are part of the protocol, so add them before `sysrev protocol lock`, or record
 them later with `sysrev protocol amend`. Every search refuses to run against an unlocked
 protocol and records the protocol hash it ran against.
@@ -82,18 +85,28 @@ Each run:
 
 - sends the strategy's query and parameters exactly as written;
 - pages through all results, with polite rate limits (PubMed: 3 requests per second, 10
-  with an API key, as NCBI requires) and retries with back-off on errors, honouring
-  `Retry-After`;
+  with an API key, as NCBI requires) and retries with back-off on errors. A `Retry-After`
+  header (seconds or a date) is honoured in full; if it asks for more than 10 minutes, the
+  search stops with a message instead of retrying early;
 - writes the normalised records to `search/runs/S00N.jsonl` and the raw responses to
   `search/raw/S00N/`;
 - writes a `search.run` audit event with the query, parameters, the request as sent (keys
   and e-mail addresses removed), endpoint, date, reported total, record count, PubMed's
   query translation, hashes of the records and raw pages, and the protocol hash.
 
+**Equal counts alone do not prove a search is complete.** If a database repeats a page or
+its results change while the tool is paging, duplicates can stand in for missing records.
+So each run also tracks record ids and continuation tokens: a repeated token, a page with
+nothing new, or a record returned twice makes the run incomplete. A database that reports
+no total gives a run whose completeness is unknown, which also counts as incomplete.
+
 If fewer records come back than the database reported (PubMed's E-utilities return at most
 10,000 records per search; `--max-records` also caps a run), **nothing is saved** unless you
 pass `--allow-incomplete`, and the log then marks the run INCOMPLETE. For a large PubMed
 search, split it (e.g. by publication year) into strategies below the limit.
+
+OpenAlex needs a free API key to page past the first page of results (checked on
+2026-12-20); without one, a search with more results than one page stops with a message.
 
 Crossref's `query` is relevance-ranked free text, not a Boolean search; the run notes say
 so. Semantic Scholar's bulk-search totals are approximate.
@@ -129,8 +142,14 @@ Formats: RIS, MEDLINE/NBIB (PubMed's "PubMed format"), and CSV or tab-delimited 
 (Scopus CSV, Web of Science tab-delimited, and others with recognisable column names). The
 format is detected from the extension or content; override with `--format`. The import is
 recorded like an API search: database, date searched, export date, file name and hash,
-format, encoding and record count. With `--reported-total`, a mismatch with the file's count
-is flagged (COUNT MISMATCH). A copy of the file is kept in `search/raw/`. Anything the
+format, encoding and record count. **Always give `--reported-total`** (the hit count the
+database showed): a mismatch with the file's count is flagged (COUNT MISMATCH), and without
+it the tool prints a warning and logs that the count was not checked.
+
+Parsing is strict where a mistake could lose records silently. A CSV/TSV row with more or
+fewer cells than the header, a duplicated column name or broken quoting stops the import.
+In MEDLINE files, records are separated by blank lines, so a record without a PMID is never
+folded into its neighbour; two records with no blank line between them stop the import. A copy of the file is kept in `search/raw/`. Anything the
 parser skipped (unknown columns, stray lines, a non-UTF-8 file) is listed in the notes.
 
 ## 5. Search log and PRISMA-S report
@@ -144,8 +163,11 @@ sysrev search prisma-s --dir my-review -o prisma-s.md
 The PRISMA-S report lists all 16 items (Rethlefsen et al., 2021) as **met**, **unmet** or
 **not applicable**, with the evidence for each. Items the tool can check from the log
 (databases and platforms, full strategies, dates, total records, deduplication) are
-assessed automatically; registers (item 3) and updates (item 12) also count as met when the
-log shows a register search or a re-run. Items about work done outside the tool or needing
+assessed automatically; updates (item 12) also count as met when the log shows a re-run, and
+registers (item 3) when every register the protocol lists is in the log (otherwise the
+missing ones are named and need a declaration). Search filters (item 10) always need a
+declaration that cites each published filter and says whether it was modified: a filter
+name in the strategy is not a citation. Items about work done outside the tool or needing
 a reason (registers searched on their websites, online resources, citation searching,
 contacting authors, other methods, the justification for limits, search filters, prior
 work, updates, peer review) are **unmet until a person declares them**:
@@ -155,8 +177,9 @@ sysrev search declare 5 --status met --text "Reference lists of included studies
 sysrev search declare 6 --status not_applicable --text "No authors or manufacturers contacted"
 ```
 
-An incomplete run makes item 15 unmet; pairs still waiting in the deduplication queue make
-item 16 unmet.
+An incomplete run makes item 15 unmet. Item 16 is unmet while pairs wait in the
+deduplication queue, and also when searches were added or changed after the last
+deduplication run.
 
 ## 6. Deduplicate
 
@@ -176,8 +199,14 @@ DOI, PMID or PMCID, the same normalised title, year and first author, or a near-
 title (similarity ≥ 0.97) with the same year and first author that differs only in
 British/American spelling. Everything uncertain goes to the review queue: conflicting
 identifiers, short titles, missing or different years or authors, titles that differ by a
-word, and similarity between 0.90 and 0.97. Trial-register records are never paired with
-publications. See [ADR-0004](../adr/0004-deduplication.md) for the reasoning.
+word, and similarity between 0.90 and 0.97. Every check covers whole groups, not only the
+two records being compared: a chain of matches can never put two different DOIs or PMIDs
+in one group. Trial-register records are never merged with publications automatically, even
+when they share an identifier. See [ADR-0004](../adr/0004-deduplication.md) for the
+reasoning.
+
+These defaults are **not yet validated**. Validation against labelled duplicate datasets is
+planned for Phase 3.
 
 Each decision is an audit event and re-runs deduplication. The latest decision on a pair
 counts, so a mistake is undone by making the opposite decision. A `separate` decision also
@@ -188,14 +217,31 @@ stops any chain of automatic merges from joining the two records.
 ```
 my-review/
   search/
-    runs/S001.jsonl     # normalised records; hash in the audit log
-    raw/                # raw API pages and import copies; git-ignored
-  dedup/D001.json       # groups, merges, queue, counts; hash in the audit log
+    runs/S001.jsonl        # full normalised records; NOT committed by default
+    runs/S001.index.jsonl  # record ids and hashes only; committed
+    runs/.gitignore        # keeps full records out of git (delete it to opt in)
+    raw/                   # raw API pages and import copies; always git-ignored
+  dedup/D001.json          # groups, merges, queue, counts; hash in the audit log
 ```
 
-`search/raw/` is git-ignored because it may contain copyrighted abstracts. The normalised
-records in `search/runs/` also contain titles and abstracts as supplied by the databases:
-check the databases' terms before publishing a review folder that includes them.
+**Record content is not committed by default.** Titles, abstracts and author lists come
+from the databases and may be copyrighted. So `search/runs/*.jsonl` is git-ignored, and
+each search also writes a slim index (`S001.index.jsonl`: record key, database, source id,
+DOI, PMID, PMCID and hashes, no text) that is committed. Its hash is in the audit log, so a
+shared review folder stays verifiable without the records:
 
-Editing a records file after the search is detected: every command that reads it checks
-its hash against the audit log.
+```bash
+sysrev search verify --dir my-review
+```
+
+`search verify` checks every index against the audit log, and the full records too where
+they are present. Commands that need the records themselves (deduplication, review)
+explain what is missing when a folder holds only the indexes.
+
+**Sharing full records is an explicit opt-in.** Check the terms of every database you
+searched first; many do not allow abstracts to be redistributed. Then delete
+`search/runs/.gitignore`. The tool creates that file only when `search/runs/` is first
+made, so your choice stands for later searches. `search/raw/` stays git-ignored either way.
+
+Editing a records file or an index after the search is detected: every command that reads
+one checks its hash against the audit log.

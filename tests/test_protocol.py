@@ -412,16 +412,31 @@ def test_registration_readiness_is_separate_and_provisional(
 
 
 def test_stage_of_review_export_and_extraction_warning(complete_data: dict[str, Any]) -> None:
-    complete_data["registration"]["stages_started"] = ["preliminary_searches", "data_extraction"]
-    complete_data["registration"]["stages_completed"] = ["preliminary_searches"]
+    complete_data["registration"]["stages_started"] = ["pilot_work", "data_extraction"]
+    complete_data["registration"]["stages_completed"] = ["pilot_work"]
     protocol = parse_protocol(complete_data)
     report = check_completeness(protocol)
     assert not report.ready_for_registration
     assert "Data extraction has already started" in report.registration_notes[0]
     text = export_prospero_markdown(protocol)
-    assert "| Preliminary searches | Yes | Yes |" in text
-    assert "| Data extraction | Yes | No |" in text
+    assert "| Pilot work | Yes | Yes |" in text
+    assert "| Data extraction or receipt of IPD | Yes | No |" in text
     assert "- Note: Data extraction has already started" in text
+    assert "Pre-2025 stage names" not in text
+
+
+def test_pre_2025_stages_still_load_and_are_flagged(complete_data: dict[str, Any]) -> None:
+    # Maintainer decision 3: 2025 wording, but protocols locked earlier keep their hash.
+    complete_data["registration"]["stages_started"] = ["preliminary_searches", "formal_screening"]
+    protocol = parse_protocol(complete_data)
+    report = check_completeness(protocol)
+    assert not report.ready_for_registration
+    note = report.registration_notes[0]
+    assert "preliminary_searches (closest 2025 stage: pilot_work)" in note
+    assert "formal_screening (closest 2025 stage: screening)" in note
+    text = export_prospero_markdown(protocol)
+    assert "| Screening search results against inclusion criteria | No | No |" in text
+    assert "closest 2025 stage: Screening search results against inclusion criteria" in text
 
 
 def test_completed_stage_must_have_started(complete_data: dict[str, Any]) -> None:

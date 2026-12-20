@@ -35,7 +35,7 @@ from open_sysrev.protocol.schema import DatabaseStrategy, Protocol
 from open_sysrev.review_folder import ReviewFolder
 from open_sysrev.search.config import SearchConfig
 from open_sysrev.search.connectors import CONNECTORS, Connector, SearchResult
-from open_sysrev.search.http import Transport
+from open_sysrev.search.http import Transport, loggable_params
 from open_sysrev.search.imports import ImportFormat, read_export
 from open_sysrev.search.records import Record
 
@@ -112,6 +112,60 @@ def records_path(folder: ReviewFolder, run_id: str) -> Path:
     return search_dir(folder) / "runs" / f"{run_id}.jsonl"
 
 
+def index_path(folder: ReviewFolder, run_id: str) -> Path:
+    return search_dir(folder) / "runs" / f"{run_id}.index.jsonl"
+
+
+#: Written once, when ``search/runs/`` is first created. Deleting it is the explicit
+#: opt-in to commit full records (see docs/user-guide/search-and-dedup.md).
+RUNS_GITIGNORE = """\
+# Full search records (titles, abstracts, authors) come from the databases and may be
+# copyrighted, so they are not committed by default. The *.index.jsonl files (record ids
+# and hashes) are committed, so counts and the audit log stay verifiable.
+# To share full records, check the databases' terms, then delete this file.
+*.jsonl
+!*.index.jsonl
+"""
+
+
+def _runs_dir(folder: ReviewFolder) -> Path:
+    path = search_dir(folder) / "runs"
+    if not path.exists():
+        path.mkdir(parents=True)
+        (path / ".gitignore").write_text(RUNS_GITIGNORE, encoding="utf-8")
+    return path
+
+
+def index_bytes(records: list[Record]) -> bytes:
+    """Slim index of a run: identifiers and hashes only, no titles or abstracts."""
+    lines = [
+        json.dumps(
+            {
+                "key": r.key,
+                "source_db": r.source_db,
+                "source_record_id": r.source_record_id,
+                "doi": r.doi,
+                "pmid": r.pmid,
+                "pmcid": r.pmcid,
+                "raw_hash": r.raw_hash,
+                "record_hash": hash_value(r.model_dump(mode="json")),
+            },
+            sort_keys=True,
+        )
+        for r in records
+    ]
+    return ("\n".join(lines) + "\n").encode("utf-8") if lines else b""
+
+
+def _save_records(folder: ReviewFolder, run_id: str, records: list[Record]) -> tuple[str, str]:
+    """Write the full records and the slim index; return their hashes."""
+    _runs_dir(folder)
+    data, index = records_bytes(records), index_bytes(records)
+    _write_atomic(records_path(folder, run_id), data)
+    _write_atomic(index_path(folder, run_id), index)
+    return sha256_hex(data), sha256_hex(index)
+
+
 def raw_dir(folder: ReviewFolder, run_id: str) -> Path:
     path = search_dir(folder) / "raw" / run_id
     path.mkdir(parents=True, exist_ok=True)
@@ -159,13 +213,41 @@ def load_run_records(folder: ReviewFolder, entry: SearchLogEntry) -> list[Record
     try:
         data = path.read_bytes()
     except FileNotFoundError as exc:
-        raise SearchError(f"{path} is missing (records of search {entry.run_id})") from exc
+        hint = (
+            " Full records are not committed by default; only the index is"
+            f" ({index_path(folder, entry.run_id).name}). Get the records file from whoever ran"
+            " the search, or re-run it."
+            if index_path(folder, entry.run_id).exists()
+            else ""
+        )
+        raise SearchError(f"{path} is missing (records of search {entry.run_id}).{hint}") from exc
     if sha256_hex(data) != entry.records_hash:
         raise SearchError(
             f"{path} does not match the hash recorded in the audit log for "
             f"{entry.run_id} (edited after the search?)"
         )
     return [Record.model_validate_json(line) for line in data.decode("utf-8").split("\n") if line]
+
+
+def verify_index(folder: ReviewFolder, entry: SearchLogEntry) -> int:
+    """Check a run's slim index against the audit log; return its record count.
+
+    Works without the full records file, so a shared review folder stays verifiable.
+    """
+    path = index_path(folder, entry.run_id)
+    expected = entry.details.get("index_hash")
+    if expected is None:
+        raise SearchError(f"search {entry.run_id} was logged without an index")
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError as exc:
+        raise SearchError(f"{path} is missing (index of search {entry.run_id})") from exc
+    if sha256_hex(data) != expected:
+        raise SearchError(f"{path} does not match the hash recorded in the audit log")
+    count = sum(1 for line in data.decode("utf-8").split("\n") if line)
+    if count != entry.record_count:
+        raise SearchError(f"{path} lists {count} records; the audit log says {entry.record_count}")
+    return count
 
 
 def load_all_records(folder: ReviewFolder) -> list[Record]:
@@ -252,13 +334,12 @@ def run_search(
     # Name records after the database as the protocol names it (e.g. "MEDLINE"), so the
     # PRISMA counts per database match the search log.
     records = [r.model_copy(update={"source_db": strategy.database}) for r in result.records]
-    data = records_bytes(records)
     raw = raw_dir(folder, run_id)
     page_hashes = []
     for number, page in enumerate(result.raw_pages, start=1):
         (raw / f"page-{number:04d}.dat").write_bytes(page)
         page_hashes.append(sha256_hex(page))
-    _write_atomic(records_path(folder, run_id), data)
+    records_hash, index_hash = _save_records(folder, run_id, records)
     details: dict[str, Any] = {
         "run_id": run_id,
         "strategy_id": strategy.id,
@@ -269,7 +350,7 @@ def run_search(
         "connector_version": connector.version,
         "endpoint": result.endpoint,
         "query": strategy.query,
-        "parameters": dict(strategy.parameters),
+        "parameters": loggable_params(strategy.parameters),
         "request": result.request,
         "limits": list(strategy.limits),
         "filters": list(strategy.filters),
@@ -286,13 +367,14 @@ def run_search(
         "config": config.describe(),
         "notes": result.notes,
         "protocol_version": protocol.version,
+        "index_hash": index_hash,
     }
     event = folder.audit().append(
         actor=actor,
         stage=Stage.SEARCH,
         action="search.run",
         inputs_hash=protocol.content_hash(),
-        outputs_hash=sha256_hex(data),
+        outputs_hash=records_hash,
         details=details,
     )
     return SearchLogEntry.from_event(event)
@@ -315,22 +397,26 @@ def import_search(
     result = read_export(path, source_db=strategy.database, key_prefix=run_id, fmt=fmt)
     notes = list(result.notes)
     complete = True
-    if reported_total is not None and reported_total != len(result.records):
+    if reported_total is None:
+        notes.append(
+            "no reported total given (--reported-total): the file's record count could not "
+            "be checked against the number the database showed"
+        )
+    elif reported_total != len(result.records):
         complete = False
         notes.append(
             f"the platform reported {reported_total} records but the file holds "
             f"{len(result.records)}; check the export (incomplete or batched?)"
         )
-    data = records_bytes(result.records)
     shutil.copyfile(path, raw_dir(folder, run_id) / path.name)
-    _write_atomic(records_path(folder, run_id), data)
+    records_hash, index_hash = _save_records(folder, run_id, result.records)
     details: dict[str, Any] = {
         "run_id": run_id,
         "strategy_id": strategy.id,
         "database": strategy.database,
         "interface": strategy.interface or "",
         "query": strategy.query,
-        "parameters": dict(strategy.parameters),
+        "parameters": loggable_params(strategy.parameters),
         "limits": list(strategy.limits),
         "filters": list(strategy.filters),
         "date_searched": date_searched.isoformat(),
@@ -342,15 +428,17 @@ def import_search(
         "reported_total": reported_total,
         "record_count": len(result.records),
         "complete": complete,
+        "count_checked": reported_total is not None,
         "notes": notes,
         "protocol_version": protocol.version,
+        "index_hash": index_hash,
     }
     event = folder.audit().append(
         actor=actor,
         stage=Stage.SEARCH,
         action="search.import",
         inputs_hash=protocol.content_hash(),
-        outputs_hash=sha256_hex(data),
+        outputs_hash=records_hash,
         details=details,
     )
     return SearchLogEntry.from_event(event)

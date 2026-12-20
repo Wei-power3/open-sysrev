@@ -272,3 +272,53 @@ def test_empty_strategies_do_not_change_the_protocol_hash() -> None:
     data["search"]["strategies"].append(data["search"]["strategies"][0])
     with pytest.raises(ValueError, match="duplicate id"):
         Protocol.model_validate(data)
+
+
+# --- Retry-After (QC finding 11) -----------------------------------------------------------
+
+
+def test_retry_after_seconds_and_http_date() -> None:
+    from open_sysrev.search.http import retry_after
+
+    now = 1_800_000_000.0  # 2027-01-15T08:00:00Z
+    assert retry_after(HttpResponse(429, b"", {"Retry-After": "450"}), now) == 450.0
+    date = "Fri, 15 Jan 2027 08:02:00 GMT"
+    assert retry_after(HttpResponse(429, b"", {"Retry-After": date}), now) == 120.0
+    past = "Fri, 15 Jan 2027 07:00:00 GMT"
+    assert retry_after(HttpResponse(429, b"", {"Retry-After": past}), now) == 0.0
+    assert retry_after(HttpResponse(429, b"", {"Retry-After": "soon"}), now) is None
+    assert retry_after(HttpResponse(429, b""), now) is None
+
+
+def test_long_retry_after_is_honoured_or_stops() -> None:
+    clock = Clock()
+    responses = [HttpResponse(503, b"", {"Retry-After": "450"}), ok("{}")]
+    client = PoliteClient(
+        FakeTransport(lambda u, p: responses.pop(0)),
+        min_interval=0,
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    client.get("https://x", {})
+    assert clock.slept == [450.0]  # not shortened
+    too_long = PoliteClient(
+        FakeTransport(lambda u, p: HttpResponse(429, b"", {"Retry-After": "7200"})),
+        min_interval=0,
+        max_retry_after=600,
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    with pytest.raises(SearchHTTPError, match="asks to wait 7200 s") as info:
+        too_long.get("https://x", {})
+    assert info.value.status == 429
+    date_client = PoliteClient(
+        FakeTransport(
+            lambda u, p: HttpResponse(429, b"", {"Retry-After": "Fri, 15 Jan 2027 09:00:00 GMT"})
+        ),
+        min_interval=0,
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+        wallclock=lambda: 1_800_000_000.0,
+    )
+    with pytest.raises(SearchHTTPError, match="asks to wait 3600 s"):
+        date_client.get("https://x", {})

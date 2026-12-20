@@ -13,9 +13,12 @@ See ``docs/adr/0004-deduplication.md`` for the reasoning. In short:
   author, and titles that differ by a word.
 * **Review queue**: similar but uncertain pairs (similarity >= ``review_threshold``, or
   the cases above) wait for a person, who decides ``merge`` or ``separate``.
-* **Not compared**: a register record (ClinicalTrials.gov) and a publication. A trial
+* **Never merged automatically**: a register record (ClinicalTrials.gov) and a publication,
+  whether by title or by a shared identifier, checked across whole groups. A trial
   registration and a journal article about the same trial are different reports of one
   study, which study linking (a later phase) handles, not deduplication.
+* **Group-level checks**: before two groups join, their DOIs and PMIDs are compared as
+  sets, so a chain of pairwise matches can never put two different DOIs in one group.
 * **Human decisions win** and are audit events. A ``separate`` decision is a
   cannot-link constraint: no chain of automatic merges may put the two records in one
   group. The latest decision on a pair counts, so every decision can be reversed.
@@ -191,12 +194,21 @@ def title_similarity(a: str, b: str) -> float:
 
 
 class _Groups:
-    """Union-find over record keys with cannot-link constraints."""
+    """Union-find over records with cannot-link constraints and per-group identifiers.
 
-    def __init__(self, keys: Iterable[str]) -> None:
-        self.parent = {k: k for k in keys}
+    Each group keeps the set of DOIs and PMIDs of its members and whether it holds register
+    records and publications, so a proposed join is checked against both whole groups,
+    not only the two records that link them.
+    """
+
+    def __init__(self, records: Iterable[Record]) -> None:
+        records = list(records)
+        self.parent = {r.key: r.key for r in records}
         self.members: dict[str, set[str]] = {k: {k} for k in self.parent}
         self.cannot: dict[str, set[str]] = defaultdict(set)
+        self.dois: dict[str, set[str]] = {r.key: {r.doi} if r.doi else set() for r in records}
+        self.pmids: dict[str, set[str]] = {r.key: {r.pmid} if r.pmid else set() for r in records}
+        self.kinds: dict[str, set[bool]] = {r.key: {is_register(r)} for r in records}
 
     def find(self, key: str) -> str:
         root = key
@@ -217,6 +229,20 @@ class _Groups:
         small, other = (ra, rb) if len(self.members[ra]) <= len(self.members[rb]) else (rb, ra)
         return any(self.cannot[m] & self.members[other] for m in self.members[small])
 
+    def conflict(self, a: str, b: str) -> str | None:
+        """Why joining the groups of ``a`` and ``b`` automatically would be unsafe, if so."""
+        ra, rb = self.find(a), self.find(b)
+        if ra == rb:
+            return None
+        if self.kinds[ra] != self.kinds[rb] or len(self.kinds[ra]) > 1:
+            return "a register record and a publication are different reports"
+        for name, sets in (("DOIs", self.dois), ("PMIDs", self.pmids)):
+            x, y = sets[ra], sets[rb]
+            if x and y and not (x <= y or y <= x):
+                shown = ", ".join(sorted(x | y))
+                return f"the groups would hold different {name} ({shown})"
+        return None
+
     def union(self, a: str, b: str) -> bool:
         ra, rb = self.find(a), self.find(b)
         if ra == rb:
@@ -225,6 +251,9 @@ class _Groups:
             ra, rb = rb, ra
         self.parent[rb] = ra
         self.members[ra] |= self.members.pop(rb)
+        self.dois[ra] |= self.dois.pop(rb)
+        self.pmids[ra] |= self.pmids.pop(rb)
+        self.kinds[ra] |= self.kinds.pop(rb)
         return True
 
 
@@ -380,7 +409,7 @@ def deduplicate(
         raise ValueError("record keys must be unique")
     by_key = {r.key: r for r in records}
     order = {k: i for i, k in enumerate(keys)}
-    groups = _Groups(keys)
+    groups = _Groups(records)
     notes: list[str] = []
 
     latest: dict[tuple[str, str], HumanDecision] = {}
@@ -411,11 +440,16 @@ def deduplicate(
         id_links + title_auto,
         key=lambda link: (priority[link.rule], order[link.a], order[link.b]),
     )
+    register_links = 0
     for link in candidates:
-        conflict = _id_conflict(by_key[link.a], by_key[link.b])
         if pair(link.a, link.b) in latest:
             continue  # a person already decided this pair
         if groups.find(link.a) == groups.find(link.b):
+            continue
+        conflict = _id_conflict(by_key[link.a], by_key[link.b]) or groups.conflict(link.a, link.b)
+        if conflict and conflict.startswith("a register record"):
+            # Study linking (a later phase), not deduplication; a person may still merge.
+            register_links += 1
             continue
         if groups.blocked(link.a, link.b) or conflict:
             why = conflict or "joining them would group records a person marked as separate"
@@ -425,6 +459,13 @@ def deduplicate(
             continue
         groups.union(link.a, link.b)
         merges.append(link)
+    if register_links:
+        notes.append(
+            f"{register_links} identifier match(es) between a register record and a "
+            "publication were not merged: they are different reports of one study, which "
+            "study linking (a later phase) handles; merge by hand only if they are true "
+            "duplicates"
+        )
     for link in title_queue:
         if pair(link.a, link.b) in latest or groups.find(link.a) == groups.find(link.b):
             continue

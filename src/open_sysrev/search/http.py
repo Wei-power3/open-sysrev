@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 from open_sysrev import __version__
@@ -89,6 +91,10 @@ def loggable_params(params: Mapping[str, str]) -> dict[str, str]:
 
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 
+#: Longest Retry-After the client waits for by default (seconds). A longer request stops
+#: the search with a message instead of retrying early.
+MAX_RETRY_AFTER = 600.0
+
 
 class PoliteClient:
     """Rate-limited, retrying GET client used by every connector."""
@@ -102,8 +108,10 @@ class PoliteClient:
         max_retries: int = 4,
         backoff: float = 2.0,
         timeout: float = 60.0,
+        max_retry_after: float = MAX_RETRY_AFTER,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        wallclock: Callable[[], float] = time.time,
     ) -> None:
         if min_interval < 0 or max_retries < 0:
             raise ValueError("min_interval and max_retries must not be negative")
@@ -112,6 +120,8 @@ class PoliteClient:
         self.max_retries = max_retries
         self.backoff = backoff
         self.timeout = timeout
+        self.max_retry_after = max_retry_after
+        self._wallclock = wallclock
         self._sleep = sleep
         self._monotonic = monotonic
         self._last: float | None = None
@@ -146,7 +156,15 @@ class PoliteClient:
             if response.status == 200:
                 return response
             if response.status in RETRY_STATUSES and attempt < self.max_retries:
-                self._sleep(_retry_after(response) or self.backoff * 2**attempt)
+                wait = retry_after(response, self._wallclock())
+                if wait is not None and wait > self.max_retry_after:
+                    raise SearchHTTPError(
+                        f"HTTP {response.status} from {url}: the server asks to wait "
+                        f"{wait:.0f} s before retrying, longer than the {self.max_retry_after:.0f} "
+                        "s limit; run the search again later",
+                        response.status,
+                    )
+                self._sleep(wait if wait is not None else self.backoff * 2**attempt)
                 attempt += 1
                 continue
             raise SearchHTTPError(
@@ -155,11 +173,19 @@ class PoliteClient:
             )
 
 
-def _retry_after(response: HttpResponse) -> float | None:
+def retry_after(response: HttpResponse, now: float) -> float | None:
+    """Seconds to wait from a Retry-After header: delay-seconds or an HTTP-date (RFC 9110)."""
     for name, value in response.headers.items():
-        if name.lower() == "retry-after":
-            try:
-                return min(float(value), 300.0)
-            except ValueError:
-                return None
+        if name.lower() != "retry-after":
+            continue
+        value = value.strip()
+        if value.isdigit():
+            return float(value)
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return max(0.0, when.timestamp() - now)
     return None

@@ -266,6 +266,7 @@ def test_import_errors(
 
 def test_empty_log(locked: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "No searches recorded yet." in run(capsys, "search", "log", "--dir", str(locked))[1]
+    assert "No searches recorded yet." in run(capsys, "search", "verify", "--dir", str(locked))[1]
     code, _, err = run(capsys, "dedup", "run", "--dir", str(locked))
     assert code == 1
     assert "no searches in the log" in err
@@ -511,3 +512,133 @@ def test_missing_records_file_is_reported(
     code, _, err = run(capsys, "dedup", "run", "--dir", str(locked))
     assert code == 1
     assert "S001" in err
+
+
+def _assess(root: Path) -> dict[int, Any]:
+    review = ReviewFolder(root)
+    events = list(review.audit().events())
+    return {r.number: r for r in assess(review.load_protocol(), search_log(review), events)}
+
+
+def test_prisma_s_item_10_needs_a_filter_citation(
+    locked: Path, transport: FakeTransport, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Regression (QC finding 3): a filter label in the log is not a citation.
+    import_fixture(capsys, locked, "embase.ris", "embase")
+    item = _assess(locked)[10]
+    assert item.status is Status.UNMET
+    assert "Cochrane RCT filter" in item.report
+    assert "cite each published filter" in item.basis
+    text = "Cochrane Highly Sensitive Search Strategy (Embase), unmodified; Handbook ch. 4."
+    run(capsys, "search", "declare", "10", "--status", "met", "--text", text, "--dir", str(locked))
+    assert _assess(locked)[10].status is Status.MET
+
+
+def test_prisma_s_item_16_is_stale_after_a_new_search(
+    locked: Path, transport: FakeTransport, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Regression (QC finding 4): a later import is not covered by the old dedup run.
+    run(capsys, "search", "run", "medline", "--dir", str(locked))
+    run(capsys, "dedup", "run", "--dir", str(locked))
+    assert _assess(locked)[16].status is Status.MET
+    import_fixture(capsys, locked, "embase.ris", "embase")
+    item = _assess(locked)[16]
+    assert item.status is Status.UNMET
+    assert "does not cover the current searches" in item.basis
+
+
+def test_prisma_s_item_3_lists_planned_registries_not_searched(
+    folder: Path, transport: FakeTransport, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Regression (QC finding 5): one register searched is not enough when others are planned.
+    data = {
+        "information_sources": [
+            {"name": "MEDLINE", "type": "database", "platform": "PubMed"},
+            {"name": "ClinicalTrials.gov", "type": "trial_register"},
+            {"name": "WHO ICTRP", "type": "trial_register"},
+        ]
+    }
+    write_content(folder / "protocol.yaml", data)
+    assert run(capsys, "protocol", "lock", "--dir", str(folder))[0] == 0
+    run(capsys, "search", "run", "ctgov", "--dir", str(folder))
+    item = _assess(folder)[3]
+    assert item.status is Status.UNMET
+    assert "WHO ICTRP" in item.basis
+    text = "WHO ICTRP searched on its website on 2027-01-10; 14 records screened by hand."
+    run(capsys, "search", "declare", "3", "--status", "met", "--text", text, "--dir", str(folder))
+    item = _assess(folder)[3]
+    assert item.status is Status.MET
+    assert "ClinicalTrials.gov" in item.report
+    assert "14 records" in item.report
+    assert "not in the search log: WHO ICTRP" in item.basis
+
+
+def test_strategy_parameters_cannot_hold_credentials(
+    folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Regression (QC finding 7): keys and e-mails never enter the protocol or audit log.
+    for key in ("api_key", "email", "mailto", "x-api-key"):
+        bad = [dict(STRATEGIES[0], parameters={key: "secret-value"})]
+        data = {"search": {"draft_database": "MEDLINE", "draft_strategy": "x", "strategies": bad}}
+        write_content(folder / "protocol.yaml", data)
+        code, out, err = run(capsys, "protocol", "validate", "--dir", str(folder))
+        assert code == 1, out
+        assert "must not hold credentials" in err + out
+        assert "secret-value" not in err + out
+
+
+def test_import_without_reported_total_warns(
+    locked: Path, transport: FakeTransport, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # QC finding 8: without the database's count, the import cannot be checked.
+    code = main(
+        [
+            "search",
+            "import",
+            str(FIXTURES / "pubmed.nbib"),
+            "--strategy",
+            "embase",
+            "--date-searched",
+            "2027-01-10",
+            "--dir",
+            str(locked),
+        ]
+    )
+    out, err = capsys.readouterr()
+    assert code == 0
+    assert "WARNING: record count not checked" in err
+    assert "no reported total given" in out
+    assert search_log(ReviewFolder(locked))[0].details["count_checked"] is False
+
+
+def test_full_records_are_ignored_but_index_is_kept(
+    locked: Path, transport: FakeTransport, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Maintainer decision 1: record content is not committed by default.
+    run(capsys, "search", "run", "medline", "--dir", str(locked))
+    runs = locked / "search" / "runs"
+    ignore = (runs / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "*.jsonl" in ignore
+    assert "!*.index.jsonl" in ignore
+    index = (runs / "S001.index.jsonl").read_text(encoding="utf-8")
+    assert "90000001" in index
+    assert "Supervised exercise" not in index
+    code, out, _ = run(capsys, "search", "verify", "--dir", str(locked))
+    assert code == 0
+    assert "S001: 3 record(s), index and full records OK" in out
+    # A shared copy without the full records still verifies from the index.
+    (runs / "S001.jsonl").unlink()
+    code, out, _ = run(capsys, "search", "verify", "--dir", str(locked))
+    assert code == 0
+    assert "index OK; full records not present" in out
+    code, _, err = run(capsys, "dedup", "run", "--dir", str(locked))
+    assert code == 1
+    assert "not committed by default" in err
+    (runs / "S001.index.jsonl").write_text(index.replace("90000001", "90000009"), "utf-8")
+    code, _, err = run(capsys, "search", "verify", "--dir", str(locked))
+    assert code == 1
+    assert "does not match the hash" in err
+    # The opt-in (deleting .gitignore) is respected by later runs.
+    (runs / ".gitignore").unlink()
+    run(capsys, "search", "run", "ctgov", "--dir", str(locked))
+    assert not (runs / ".gitignore").exists()

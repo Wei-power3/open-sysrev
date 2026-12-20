@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from open_sysrev.protocol.schema import OutcomeKind, Protocol, ReviewStage
+from open_sysrev.protocol.schema import PRE_2025_STAGES, OutcomeKind, Protocol, ReviewStage
 
 #: Shown wherever registration readiness is reported.
 REGISTRATION_CAVEAT = (
@@ -414,6 +414,14 @@ class CompletenessReport:
 def check_completeness(protocol: Protocol) -> CompletenessReport:
     notes: list[str] = []
     started = protocol.registration.stages_started or []
+    used = list(dict.fromkeys(started + (protocol.registration.stages_completed or [])))
+    old = [s for s in used if s in PRE_2025_STAGES]
+    if old:
+        notes.append(
+            "Stage(s) use pre-2025 PROSPERO names: "
+            + ", ".join(f"{s.value} (closest 2025 stage: {PRE_2025_STAGES[s].value})" for s in old)
+            + ". Update registration.stages_started/stages_completed (by amendment if locked)."
+        )
     if ReviewStage.DATA_EXTRACTION in started:
         notes.append(
             "Data extraction has already started. PROSPERO did not accept registrations made "

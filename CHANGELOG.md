@@ -33,6 +33,17 @@ All notable changes to this project are documented here. The format follows
     `sysrev dedup run|review`.
   - Docs: search and deduplication user guide; ADR-0004; architecture and methodology
     updates. Offline test fixtures (fictional records) for every connector and format.
+  - QC round 1 (Codex review, 12 findings): deduplication checks identifiers and
+    register/publication status across whole groups (blockers 1 and 2); PRISMA-S items 3,
+    10 and 16 no longer pass on partial evidence; strict CSV/TSV parsing; credentials
+    refused in strategy parameters and redacted in the log; MEDLINE records split on blank
+    lines; paging guard for repeated tokens, repeated ids and missing totals; PubMed book
+    records and position-based paging; `Retry-After` honoured as seconds or HTTP-date, with
+    a stop above a configurable maximum.
+  - Maintainer decisions: full search records are git-ignored by default, with a committed
+    index of ids and hashes and `sysrev search verify`; deduplication defaults kept and
+    labelled not yet validated (validation planned for Phase 3); review stages use the 2025
+    PROSPERO wording, with pre-2025 names still accepted and flagged.
 - Phase 1: protocol, audit log and LLM adapter.
   - `protocol/`: pydantic v2 schema aligned with PRISMA-P 2015 items and PROSPERO fields
     (PICO plus study designs, setting and timing; eligibility criteria and outcomes with

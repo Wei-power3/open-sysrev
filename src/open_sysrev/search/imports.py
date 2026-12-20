@@ -185,20 +185,38 @@ def parse_ris(text: str, *, source_db: str, key_prefix: str) -> tuple[list[Recor
 _NBIB_LINE = re.compile(r"^([A-Z][A-Z0-9]{0,3}) {0,3}- (.*)$")
 
 
+#: Tags that occur at most once in a MEDLINE record; a repeat means two records ran together.
+_NBIB_SINGLE = ("PMID", "TI", "AB", "DP", "JT")
+
+
 def parse_nbib(text: str, *, source_db: str, key_prefix: str) -> tuple[list[Record], list[str]]:
+    """MEDLINE/NBIB: records are separated by blank lines (and each starts with PMID).
+
+    A record without a PMID still ends at the next blank line, so it is never folded into
+    its neighbour. Two records with no blank line between them are detected by a repeated
+    single-use tag and refused.
+    """
     entries: list[list[tuple[str, str]]] = []
     current: list[tuple[str, str]] = []
     notes: list[str] = []
     for number, raw in enumerate(text.split("\n"), start=1):
         line = raw.rstrip("\r")
         if not line.strip():
+            if current:
+                entries.append(current)
+                current = []
             continue
         match = _NBIB_LINE.match(line)
         if match and not line.startswith(" "):
             tag, value = match.group(1), match.group(2).strip()
-            if tag == "PMID" and current:
+            if tag == "PMID" and current:  # no blank line before the next record
                 entries.append(current)
                 current = []
+            elif tag in _NBIB_SINGLE and any(t == tag for t, _ in current):
+                raise ExportFileError(
+                    f"line {number}: second {tag} in one record; records are not separated "
+                    "by blank lines, so they cannot be told apart safely"
+                )
             current.append((tag, value))
         elif line.startswith(" ") and current:
             tag, value = current[-1]
@@ -207,6 +225,9 @@ def parse_nbib(text: str, *, source_db: str, key_prefix: str) -> tuple[list[Reco
             notes.append(f"line {number}: not a MEDLINE tag line, ignored")
     if current:
         entries.append(current)
+    without = sum(1 for entry in entries if not _one(entry, "PMID"))
+    if without:
+        notes.append(f"{without} record(s) have no PMID")
     records: list[Record] = []
     for index, entry in enumerate(entries):
         ids = _all(entry, "AID", "LID")
@@ -273,9 +294,29 @@ def _split_authors(value: str) -> list[str]:
 
 def parse_csv(text: str, *, source_db: str, key_prefix: str) -> tuple[list[Record], list[str]]:
     first_line = text.split("\n", 1)[0]
-    delimiter = "\t" if first_line.count("\t") > first_line.count(",") else ","
-    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-    headers = [h for h in (reader.fieldnames or []) if h is not None]
+    # A tab in the header means tab-delimited (Web of Science headers can contain commas).
+    delimiter = "\t" if "\t" in first_line else ","
+    try:
+        rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True))
+    except csv.Error as exc:
+        raise ExportFileError(f"malformed delimited file: {exc}") from exc
+    if not rows:
+        raise ExportFileError("the file is empty")
+    headers = [h.strip() for h in rows[0]]
+    lowered = [h.lower() for h in headers]
+    duplicated = sorted({h for h in headers if lowered.count(h.lower()) > 1})
+    if duplicated:
+        raise ExportFileError("duplicate column name(s): " + ", ".join(duplicated))
+    bad = [
+        f"row {number} has {len(row)} cells, the header has {len(headers)}"
+        for number, row in enumerate(rows[1:], start=2)
+        if row and any(cell.strip() for cell in row) and len(row) != len(headers)
+    ]
+    if bad:
+        shown = "; ".join(bad[:5]) + (f"; and {len(bad) - 5} more" if len(bad) > 5 else "")
+        raise ExportFileError(
+            "rows do not match the header (wrong delimiter or broken quoting?): " + shown
+        )
     lookup = {h.strip().lower(): h for h in headers}
     mapping: dict[str, str] = {}
     for target, names in CSV_COLUMNS.items():
@@ -293,16 +334,17 @@ def parse_csv(text: str, *, source_db: str, key_prefix: str) -> tuple[list[Recor
     if ignored:
         notes.append("columns not imported: " + ", ".join(ignored))
     records: list[Record] = []
-    for row in reader:
+    for cells in rows[1:]:
+        if not any(cell.strip() for cell in cells):
+            continue
+        row = dict(zip(headers, cells, strict=True))
 
-        def get(name: str, row: dict[str, str | None] = row) -> str | None:
+        def get(name: str, row: dict[str, str] = row) -> str | None:
             column = mapping.get(name)
             value = row.get(column) if column else None
             return value.strip() if value and value.strip() else None
 
-        if not any(v for v in row.values() if isinstance(v, str) and v.strip()):
-            continue
-        raw = {k: v for k, v in row.items() if k is not None}
+        raw = row
         records.append(
             make_record(
                 key=f"{key_prefix}/{len(records)}",

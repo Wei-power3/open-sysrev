@@ -25,8 +25,10 @@ from open_sysrev.search.log import (
     load_run_records,
     locked_protocol,
     log_markdown,
+    records_path,
     run_search,
     search_log,
+    verify_index,
 )
 from open_sysrev.search.press import press_worksheet
 from open_sysrev.search.prisma_s import DECLARABLE, assess, render
@@ -91,6 +93,13 @@ def add_search_commands(
     p_log = ssub.add_parser("log", parents=[common], help="show the search log")
     p_log.add_argument("--format", choices=["table", "markdown", "json"], default="table")
     p_log.set_defaults(func=_cmd_log)
+
+    p_verify = ssub.add_parser(
+        "verify",
+        parents=[common],
+        help="check every search's index (and full records, where present) against the audit log",
+    )
+    p_verify.set_defaults(func=_cmd_verify)
 
     p_check = ssub.add_parser(
         "check", parents=[common], help="syntax-check the protocol's search strategies"
@@ -178,6 +187,12 @@ def _cmd_import(args: argparse.Namespace) -> int:
     )
     for note in entry.details.get("notes") or []:
         print(f"  note: {note}")
+    if not entry.details.get("count_checked"):
+        print(
+            "WARNING: record count not checked. Re-import with --reported-total <hits shown "
+            "by the database> to confirm the export is complete.",
+            file=sys.stderr,
+        )
     return 0
 
 
@@ -196,6 +211,22 @@ def _cmd_log(args: argparse.Namespace) -> int:
                 f"{e.run_id}  {e.date_searched}  {e.database:<20} {e.record_count:>7}  "
                 f"{e.kind:<6} {e.strategy_id} ({e.actor}){flag}"
             )
+    return 0
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    folder = ReviewFolder(args.dir)
+    entries = search_log(folder)
+    for entry in entries:
+        count = verify_index(folder, entry)
+        if records_path(folder, entry.run_id).exists():
+            load_run_records(folder, entry)
+            status = "index and full records OK"
+        else:
+            status = "index OK; full records not present"
+        print(f"{entry.run_id}: {count} record(s), {status}")
+    if not entries:
+        print("No searches recorded yet.")
     return 0
 
 

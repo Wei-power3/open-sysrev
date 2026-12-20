@@ -56,7 +56,9 @@ selective reporting and data-driven changes to methods.
   the 2025 PROSPERO record layout (the new system went live on 24 February 2025 [P1]),
   checked against a public 2025 record [P2] on 2026-12-20. Which fields the 2025 form makes
   mandatory could not be verified, because the form is only visible after login, so every
-  field the tool can fill is checked (**unverified**). Under the 2025 system a named
+  field the tool can fill is checked (**unverified**). The stage-of-review list uses the 2025
+  wording from the same record; pre-2025 stage names still load (so earlier locks stay
+  valid) but are flagged before registration. Under the 2025 system a named
   guarantor must approve the record and all team members must confirm it [P3]. The tool does
   not submit to PROSPERO. **Planned:** carrying amendments into the final report (Phase 6).
 
@@ -94,8 +96,12 @@ studies, and says that all search strategies should be peer reviewed before they
 - Rule-based, deterministic deduplication. Only strong evidence merges records
   automatically; uncertain pairs go to a human review queue; every merge records its rule and
   reason; human decisions are audit events and reversible. Rationale and defaults:
-  [ADR-0004](adr/0004-deduplication.md). The defaults have not yet been validated on a
-  labelled dataset.
+  [ADR-0004](adr/0004-deduplication.md). The defaults are **not yet validated**;
+  validation against labelled duplicate datasets is planned for Phase 3.
+- Completeness is not inferred from equal counts alone: repeated pages, repeated tokens and
+  records returned twice make a run incomplete, and a missing total makes it unknown.
+- Titles and abstracts are not committed to the review folder by default (copyright); a
+  slim index of record ids and hashes is, so the audit trail stays verifiable.
 
 **Planned.** Linking several reports (e.g. a trial registration and its publications) to one
 study; search updates that show only new records; validation of deduplication.

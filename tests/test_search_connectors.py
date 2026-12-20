@@ -11,7 +11,7 @@ from open_sysrev.search.config import SearchConfig
 from open_sysrev.search.connectors import CONNECTORS, Connector, ConnectorError
 from open_sysrev.search.connectors.openalex import rebuild_abstract
 from open_sysrev.search.connectors.pubmed import PubMedConnector
-from open_sysrev.search.http import HttpResponse
+from open_sysrev.search.http import HttpResponse, SearchHTTPError
 from tests.search_fakes import FakeTransport, fixture, fixture_handler, no_sleep_factory, ok
 
 
@@ -197,6 +197,7 @@ def test_semanticscholar_token_paging_and_header() -> None:
     page1["total"], page1["token"] = 2, "NEXT"
     page2 = json.loads(fixture("semanticscholar.json"))
     page2["total"] = 2
+    page2["data"][0]["paperId"] = "f" * 40
     connector, transport = make(
         "semanticscholar",
         lambda u, p: ok(json.dumps(page2 if p.get("token") else page1)),
@@ -217,7 +218,9 @@ def test_semanticscholar_token_paging_and_header() -> None:
 def test_clinicaltrials_paging_and_missing_total() -> None:
     page = json.loads(fixture("clinicaltrials.json"))
     page1 = dict(page, nextPageToken="T2", totalCount=2)
-    page2 = {"studies": page["studies"]}
+    second = json.loads(json.dumps(page["studies"][0]))
+    second["protocolSection"]["identificationModule"]["nctId"] = "NCT09000002"
+    page2 = {"studies": [second]}
     connector, transport = make(
         "clinicaltrials", lambda u, p: ok(json.dumps(page2 if p.get("pageToken") else page1))
     )
@@ -237,9 +240,15 @@ def test_crossref_cursor_and_note() -> None:
     page = json.loads(fixture("crossref.json"))
     page["message"]["total-results"] = 2
     page["message"]["next-cursor"] = "C2"
-    connector, transport = make("crossref", lambda u, p: ok(json.dumps(page)))
+    other = json.loads(json.dumps(page))
+    other["message"]["items"][0]["DOI"] = "10.5555/demo.0099"
+
+    connector, transport = make(
+        "crossref", lambda u, p: ok(json.dumps(other if p["cursor"] == "C2" else page))
+    )
     result = connector.search("q", {}, key_prefix="S001")
     assert len(result.records) == 2
+    assert result.complete
     assert transport.calls[1][1]["cursor"] == "C2"
     assert "not a Boolean" in result.notes[0]
 
@@ -270,3 +279,153 @@ def test_registry_has_every_connector() -> None:
         "clinicaltrials",
     }
     assert CONNECTORS["pubmed"] is PubMedConnector
+
+
+# --- paging guards (QC findings 9 and 12) -------------------------------------------------
+
+
+def test_repeated_page_is_flagged_not_counted_as_complete() -> None:
+    # Regression (QC finding 9): the same page twice must not make the count look complete.
+    page = json.loads(fixture("crossref.json"))
+    page["message"]["total-results"] = 2
+    page["message"]["next-cursor"] = "C2"
+    connector, _ = make("crossref", lambda u, p: ok(json.dumps(page)))
+    result = connector.search("q", {}, key_prefix="S001")
+    assert not result.complete
+    assert any("only records already retrieved" in n for n in result.notes)
+    assert any("more than once" in n for n in result.notes)
+
+
+def test_repeated_token_stops_paging() -> None:
+    # Regression (QC finding 9): a token seen before stops an otherwise endless loop.
+    calls = {"n": 0}
+
+    def handler(url: str, params: dict[str, str]) -> HttpResponse:
+        calls["n"] += 1
+        body = json.loads(fixture("clinicaltrials.json"))
+        body["totalCount"] = 99
+        body["nextPageToken"] = "SAME" if calls["n"] > 1 else "FIRST"
+        nct = f"NCT0900{calls['n']:04d}"
+        body["studies"][0]["protocolSection"]["identificationModule"]["nctId"] = nct
+        return ok(json.dumps(body))
+
+    connector, _ = make("clinicaltrials", handler)
+    result = connector.search("q", {}, key_prefix="S001")
+    assert calls["n"] == 3
+    assert not result.complete
+    assert any("token 'SAME' twice" in n for n in result.notes)
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        ("europepmc", {"resultList": {"result": []}}),
+        ("openalex", {"meta": {}, "results": []}),
+        ("crossref", {"message": {"items": []}}),
+        ("semanticscholar", {"data": []}),
+        ("clinicaltrials", {"studies": []}),
+    ],
+)
+def test_missing_total_is_unknown_not_zero(name: str, body: dict[str, Any]) -> None:
+    # Regression (QC finding 12): an empty page without a count is not a complete search.
+    connector, _ = make(name, lambda u, p: ok(json.dumps(body)))
+    result = connector.search("q", {}, key_prefix="S001")
+    assert result.reported_total is None
+    assert not result.complete
+    assert any("completeness is unknown" in n for n in result.notes)
+
+
+def test_pubmed_missing_count_is_an_error() -> None:
+    connector, transport = make("pubmed", lambda u, p: ok('{"esearchresult": {"webenv": "W"}}'))
+    with pytest.raises(ConnectorError, match="no hit count"):
+        connector.search("q", {}, key_prefix="S001")
+    assert len(transport.calls) == 1
+
+
+# --- PubMed record types and paging position (QC finding 10) ------------------------------
+
+BOOK = b"""<PubmedBookArticle><BookDocument><PMID>90000010</PMID>
+<ArticleIdList><ArticleId IdType="doi">10.5555/book.0010</ArticleId></ArticleIdList>
+<Book><BookTitle>Example Handbook of Rehabilitation</BookTitle>
+<PubDate><Year>2016</Year></PubDate>
+<AuthorList><Author><LastName>Book</LastName><Initials>E</Initials></Author></AuthorList></Book>
+<ArticleTitle>Exercise for knee pain</ArticleTitle>
+<Abstract><AbstractText Label="SUMMARY">A chapter.</AbstractText></Abstract>
+</BookDocument></PubmedBookArticle>"""
+
+
+def test_pubmed_book_articles_are_parsed_and_paging_uses_position() -> None:
+    articles = fixture("pubmed_efetch.xml").split(b"<PubmedArticle>")
+    first_article = b"<PubmedArticle>" + articles[1].split(b"</PubmedArticleSet>")[0]
+    page1 = b"<PubmedArticleSet>" + first_article + BOOK + b"</PubmedArticleSet>"
+
+    def handler(url: str, params: dict[str, str]) -> HttpResponse:
+        if "esearch" in url:
+            return _esearch(2)
+        assert params["retstart"] == "0"  # one page covers both records
+        return ok(page1)
+
+    connector, transport = make("pubmed", handler)
+    result = connector.search("q", {}, key_prefix="S001")
+    assert len(transport.calls) == 2
+    assert result.complete
+    book = result.records[1]
+    assert (book.pmid, book.doi, book.year) == ("90000010", "10.5555/book.0010", 2016)
+    assert book.title == "Exercise for knee pain"
+    assert book.journal == "Example Handbook of Rehabilitation"
+    assert book.authors == ["Book, E"]
+    assert book.abstract == "SUMMARY: A chapter."
+
+
+def test_pubmed_next_page_starts_after_all_returned_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(PubMedConnector, "page_size", 2)
+    articles = [
+        b"<PubmedArticle>" + part.split(b"</PubmedArticleSet>")[0]
+        for part in fixture("pubmed_efetch.xml").split(b"<PubmedArticle>")[1:]
+    ]
+    starts: list[str] = []
+
+    def handler(url: str, params: dict[str, str]) -> HttpResponse:
+        if "esearch" in url:
+            return _esearch(4)
+        starts.append(params["retstart"])
+        body = articles[0] + BOOK if params["retstart"] == "0" else b"".join(articles[1:])
+        return ok(b"<PubmedArticleSet>" + body + b"</PubmedArticleSet>")
+
+    connector, _ = make("pubmed", handler)
+    result = connector.search("q", {}, key_prefix="S001")
+    assert starts == ["0", "2"]
+    assert len(result.records) == 4
+    assert result.complete
+
+
+def test_pubmed_unknown_record_type_is_refused() -> None:
+    def handler(url: str, params: dict[str, str]) -> HttpResponse:
+        if "esearch" in url:
+            return _esearch(1)
+        return ok(b"<PubmedArticleSet><DeleteCitation/></PubmedArticleSet>")
+
+    connector, _ = make("pubmed", handler)
+    with pytest.raises(ConnectorError, match="cannot read: DeleteCitation"):
+        connector.search("q", {}, key_prefix="S001")
+
+
+def test_openalex_without_key_explains_the_401() -> None:
+    # Found in a live check on 2026-12-20: OpenAlex needs a key for cursor paging.
+    page = json.loads(fixture("openalex.json"))
+    page["meta"]["count"] = 9
+    page["meta"]["next_cursor"] = "NEXT"
+
+    def handler(url: str, params: dict[str, str]) -> HttpResponse:
+        if params["cursor"] == "NEXT":
+            return HttpResponse(401, b'{"error": "API key required for cursor paging"}')
+        return ok(json.dumps(page))
+
+    connector, _ = make("openalex", handler)
+    with pytest.raises(ConnectorError, match="needs a free API key"):
+        connector.search("q", {}, key_prefix="S001")
+    keyed, _ = make("openalex", handler, SearchConfig(openalex_api_key="k"))
+    with pytest.raises(SearchHTTPError, match="HTTP 401"):
+        keyed.search("q", {}, key_prefix="S001")

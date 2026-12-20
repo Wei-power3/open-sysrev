@@ -14,7 +14,13 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 
-from open_sysrev.search.connectors.base import Connector, ConnectorError, SearchResult
+from open_sysrev.search.connectors.base import (
+    Connector,
+    ConnectorError,
+    Pager,
+    SearchResult,
+    reported_total,
+)
 from open_sysrev.search.http import loggable_params
 from open_sysrev.search.records import Record, make_record
 
@@ -44,16 +50,7 @@ def parse_pubmed_article(article: ET.Element, key: str) -> Record:
                 continue
             label = part.get("Label")
             abstract_parts.append(f"{label}: {body}" if label else body)
-    authors = []
-    if art is not None:
-        for author in art.findall("AuthorList/Author"):
-            collective = _text(author.find("CollectiveName"))
-            last = _text(author.find("LastName"))
-            initials = _text(author.find("Initials")) or _text(author.find("ForeName"))
-            if last:
-                authors.append(f"{last}, {initials}" if initials else last)
-            elif collective:
-                authors.append(collective)
+    authors = _authors(art)
     journal = (
         _text(art.find("Journal/Title")) or _text(art.find("Journal/ISOAbbreviation"))
         if art is not None
@@ -111,6 +108,64 @@ def parse_pubmed_article(article: ET.Element, key: str) -> Record:
     )
 
 
+def _authors(parent: ET.Element | None) -> list[str]:
+    authors: list[str] = []
+    if parent is None:
+        return authors
+    for author in parent.findall("AuthorList/Author"):
+        collective = _text(author.find("CollectiveName"))
+        last = _text(author.find("LastName"))
+        initials = _text(author.find("Initials")) or _text(author.find("ForeName"))
+        if last:
+            authors.append(f"{last}, {initials}" if initials else last)
+        elif collective:
+            authors.append(collective)
+    return authors
+
+
+def parse_pubmed_book(article: ET.Element, key: str) -> Record:
+    """A ``PubmedBookArticle`` (book or book chapter, e.g. from NCBI Bookshelf)."""
+    document = article.find("BookDocument")
+    if document is None:
+        raise ConnectorError("PubmedBookArticle without BookDocument")
+    pmid = _text(document.find("PMID"))
+    book = document.find("Book")
+    chapter = _text(document.find("ArticleTitle"))
+    book_title = _text(book.find("BookTitle")) if book is not None else None
+    abstract = [
+        f"{part.get('Label')}: {body}" if part.get("Label") else body
+        for part in document.findall("Abstract/AbstractText")
+        if (body := _text(part))
+    ]
+    year = None
+    if book is not None:
+        year = _text(book.find("PubDate/Year")) or _text(book.find("PubDate/MedlineDate"))
+    doi = None
+    for loc in document.findall("ArticleIdList/ArticleId"):
+        if (loc.get("IdType") or "").lower() == "doi":
+            doi = _text(loc)
+    authors = _authors(document) or _authors(book)
+    return make_record(
+        key=key,
+        source_db="PubMed",
+        raw=ET.tostring(article, encoding="utf-8"),
+        source_record_id=pmid,
+        title=chapter or book_title,
+        abstract="\n".join(abstract) or None,
+        authors=authors,
+        year=year,
+        journal=book_title if chapter else None,
+        doi=doi,
+        pmid=pmid,
+        publication_types=[t for t in (_text(p) for p in document.findall("PublicationType")) if t]
+        or ["Book"],
+    )
+
+
+#: EFetch record types that are parsed; any other child of the set is refused.
+_PARSERS = {"PubmedArticle": parse_pubmed_article, "PubmedBookArticle": parse_pubmed_book}
+
+
 class PubMedConnector(Connector):
     name = "pubmed"
     database = "PubMed"
@@ -154,7 +209,9 @@ class PubMedConnector(Connector):
             raise ConnectorError("ESearch response has no 'esearchresult'")
         if "ERROR" in data:
             raise ConnectorError(f"ESearch error: {data['ERROR']}")
-        total = int(data.get("count", 0))
+        total = reported_total(data.get("count"))
+        if total is None:
+            raise ConnectorError("ESearch returned no hit count; nothing can be retrieved safely")
         webenv, query_key = data.get("webenv"), data.get("querykey")
         notes = []
         for warning in ("warninglist", "errorlist"):
@@ -165,15 +222,17 @@ class PubMedConnector(Connector):
             target = min(target, max_records)
         records: list[Record] = []
         pages = [first.body]
-        while len(records) < target:
+        pager = Pager()
+        position = 0  # retstart: position in the result set, not the number parsed
+        while position < target:
             if not webenv or not query_key:
                 raise ConnectorError("ESearch did not return a history-server WebEnv")
             fetch = {
                 "db": "pubmed",
                 "query_key": str(query_key),
                 "WebEnv": str(webenv),
-                "retstart": str(len(records)),
-                "retmax": str(min(self.page_size, target - len(records))),
+                "retstart": str(position),
+                "retmax": str(min(self.page_size, target - position)),
                 "retmode": "xml",
                 **self._identity(),
             }
@@ -183,11 +242,25 @@ class PubMedConnector(Connector):
                 root = ET.fromstring(response.body)
             except ET.ParseError as exc:
                 raise ConnectorError(f"EFetch returned invalid XML: {exc}") from exc
-            articles = root.findall("PubmedArticle")
-            if not articles:
+            items = list(root)
+            unsupported = sorted({item.tag for item in items} - set(_PARSERS))
+            if unsupported:
+                raise ConnectorError(
+                    "EFetch returned record type(s) open-sysrev cannot read: "
+                    + ", ".join(unsupported)
+                )
+            if not items:
                 break
-            for article in articles[: target - len(records)]:
-                records.append(parse_pubmed_article(article, self._key(key_prefix, len(records))))
+            items = items[: target - position]
+            page = [
+                _PARSERS[item.tag](item, self._key(key_prefix, len(records) + i))
+                for i, item in enumerate(items)
+            ]
+            position += len(items)
+            fresh = pager.add_page(page)
+            records.extend(page)
+            if not fresh:
+                break
         if total > PUBMED_RETRIEVAL_LIMIT:
             notes.append(
                 f"PubMed reported {total} hits; E-utilities return at most "
@@ -196,7 +269,7 @@ class PubMedConnector(Connector):
         return SearchResult(
             records=records,
             reported_total=total,
-            complete=len(records) == total,
+            complete=pager.complete(len(records), total, notes),
             request=loggable_params(params),
             endpoint=BASE + "esearch.fcgi",
             raw_pages=pages,

@@ -25,8 +25,8 @@ registration:
   # registration-readiness report, not by lock).
   review_type: null  # e.g. intervention review
   # Stage of review at submission. [] = none started; null = not stated yet.
-  # Values: preliminary_searches, pilot_selection, formal_screening,
-  #         data_extraction, risk_of_bias, data_analysis
+  # Values (2025 PROSPERO stages): pilot_work, formal_searching, screening,
+  #         data_extraction, risk_of_bias, data_synthesis
   stages_started: null
   stages_completed: null
 

@@ -216,3 +216,37 @@ def test_queue_asks_once_per_pair_of_groups() -> None:
     result = deduplicate(records)
     assert result.unique == 2
     assert len(result.queue) == 1
+
+
+def test_registry_record_sharing_an_identifier_is_not_merged() -> None:
+    # Regression (QC finding 1): an identifier shared by a register record and a
+    # publication must not merge them automatically.
+    registry = rec(
+        "S001/0",
+        source_db="CENTRAL",
+        title="NCT09000001: supervised exercise in knee osteoarthritis",
+        pmid="90000001",
+        publication_types=["registry record"],
+    )
+    article = rec("S002/0", pmid="90000001")
+    result = deduplicate([registry, article])
+    assert result.unique == 2
+    assert result.queue == []
+    assert "register record and a publication" in result.notes[0]
+    # A person can still merge them.
+    merged = deduplicate([registry, article], [human("S001/0", "S002/0", Decision.MERGE)])
+    assert merged.unique == 1
+
+
+def test_chain_cannot_join_conflicting_dois() -> None:
+    # Regression (QC finding 2): A (DOI X) -PMID- B (no DOI) -PMCID- C (DOI Y).
+    # Each link is fine on its own, but the group would hold two DOIs.
+    a = rec("S001/0", doi="10.5555/x", pmid="1", title="First record title words here")
+    b = rec("S002/0", pmid="1", pmcid="PMC9", title="Second record title words here", year=1990)
+    c = rec("S003/0", doi="10.5555/y", pmcid="PMC9", title="Third record title words", year=1980)
+    result = deduplicate([a, b, c])
+    groups = [set(g) for g in result.groups]
+    assert {"S001/0", "S002/0"} in groups
+    assert {"S003/0"} in groups
+    assert len(result.queue) == 1
+    assert "different DOIs (10.5555/x, 10.5555/y)" in result.queue[0].reason

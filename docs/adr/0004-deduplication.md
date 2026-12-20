@@ -36,13 +36,17 @@ decision to be logged, explainable and reversible, and humans to make the uncert
       randomized, tumour / tumor, paediatric / pediatric). A character score alone is not
       enough: "supervised" vs "unsupervised exercise" scores 0.98.
 3. **Never automatic.** A pair goes to the review queue instead of being merged when the
-   identifiers conflict (two different DOIs or PMIDs, even if another identifier matches),
+   identifiers conflict (two different DOIs or PMIDs, even if another identifier matches;
+   checked across both whole groups, so a chain A–B–C cannot end with two DOIs in one
+   group),
    when either title has fewer than four words, when the year or first author is missing or
    different, when the titles differ by a word, or when the similarity is between
    `review_threshold` (default 0.90) and `auto_threshold`.
-4. **Register records are not compared with publications.** A ClinicalTrials.gov record and
-   a journal article about the same trial are different reports of one study. Linking
-   reports to studies is a later phase, not deduplication.
+4. **Register records are never merged with publications automatically**, not by title and
+   not by a shared identifier; the check covers whole groups. A ClinicalTrials.gov record
+   and a journal article about the same trial are different reports of one study. Linking
+   reports to studies is a later phase, not deduplication. A note counts the identifier
+   matches that were not applied, and a person can still merge true duplicates.
 5. **Human decisions win.** `sysrev dedup review --merge A B` or `--separate A B` writes a
    `dedup.decision` audit event with the reason. A `separate` decision is a cannot-link
    constraint: no chain of automatic merges may put those two records in one group, and a
@@ -67,8 +71,9 @@ decision to be logged, explainable and reversible, and humans to make the uncert
   shared. Screening will see both copies; study linking (later phase) will join them.
 - The defaults (0.97 and 0.90, four-word minimum, spelling-only automatic merges) are
   scientific choices. They are recorded in every run and can be changed per run with
-  `--auto-threshold` and `--review-threshold`. They have not yet been validated against a
-  labelled dataset; that belongs to the validation plan ([VALIDATION](../VALIDATION.md)).
+  `--auto-threshold` and `--review-threshold`. They were accepted by the maintainer on
+  2026-12-20 but are **not yet validated**: validation against labelled duplicate datasets
+  is planned for Phase 3 ([VALIDATION](../VALIDATION.md)).
 - Changing a rule changes `METHOD_VERSION`, so old runs stay explainable.
 
 ## Alternatives considered

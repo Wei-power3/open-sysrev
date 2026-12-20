@@ -19,6 +19,8 @@ from collections.abc import Callable
 
 from open_sysrev.protocol.completeness import REGISTRATION_CAVEAT, check_completeness
 from open_sysrev.protocol.schema import (
+    PRE_2025_STAGES,
+    STAGES_2025,
     CriterionDomain,
     CriterionKind,
     Outcome,
@@ -132,20 +134,22 @@ def _stages(protocol: Protocol) -> str:
         return ""
     started = set(reg.stages_started)
     done = set(reg.stages_completed or [])
-    rows = [
-        "open-sysrev's stage list follows the pre-2025 form; the 2025 form lists pilot work, "
-        "formal searching/study identification, screening, data extraction or receipt of "
-        "IPD, risk of bias/quality assessment and data synthesis. Map these by hand.",
-        "",
-        "| Stage | Started | Completed |",
-        "|---|---|---|",
-    ]
-    for stage in ReviewStage:
-        name = stage.value.replace("_", " ").capitalize()
+    rows = ["| Stage | Started | Completed |", "|---|---|---|"]
+    for stage, name in STAGES_2025.items():
         rows.append(
             f"| {name} | {'Yes' if stage in started else 'No'} "
             f"| {'Yes' if stage in done else 'No'} |"
         )
+    old = [s for s in ReviewStage if s in PRE_2025_STAGES and (s in started or s in done)]
+    if old:
+        rows += [
+            "",
+            "Pre-2025 stage names in the protocol (update them before registering): "
+            + ", ".join(
+                f"{s.value} (closest 2025 stage: {STAGES_2025[PRE_2025_STAGES[s]]})" for s in old
+            )
+            + ".",
+        ]
     return "\n".join(rows)
 
 

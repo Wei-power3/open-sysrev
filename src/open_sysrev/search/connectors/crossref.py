@@ -10,7 +10,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from open_sysrev.search.connectors.base import Connector, ConnectorError, SearchResult
+from open_sysrev.search.connectors.base import (
+    Connector,
+    ConnectorError,
+    Pager,
+    SearchResult,
+    reported_total,
+)
 from open_sysrev.search.http import loggable_params
 from open_sysrev.search.records import Record, make_record
 
@@ -74,35 +80,44 @@ class CrossrefConnector(Connector):
             params["mailto"] = self.config.contact_email
         records: list[Record] = []
         pages: list[bytes] = []
+        notes = ["Crossref 'query' is relevance-ranked free text, not a Boolean search."]
+        pager = Pager()  # Crossref may reuse a cursor value, so only repeated ids are checked
         total: int | None = None
         cursor = "*"
+        first = True
         while True:
             response = self.client.get(ENDPOINT, dict(params, cursor=cursor))
             pages.append(response.body)
-            message = response.json().get("message") if isinstance(response.json(), dict) else None
+            data = response.json()
+            message = data.get("message") if isinstance(data, dict) else None
             if not isinstance(message, dict) or "items" not in message:
                 raise ConnectorError("Crossref response has no 'message.items'")
-            if total is None:
-                total = int(message.get("total-results", 0))
+            if first:
+                total = reported_total(message.get("total-results"))
+                first = False
             items = message["items"]
-            for item in items:
-                if max_records is not None and len(records) >= max_records:
-                    break
-                records.append(parse_crossref(item, self._key(key_prefix, len(records))))
+            room = None if max_records is None else max_records - len(records)
+            page = [
+                parse_crossref(item, self._key(key_prefix, len(records) + i))
+                for i, item in enumerate(items[:room] if room is not None else items)
+            ]
+            fresh = pager.add_page(page)
+            records.extend(page)
             cursor = str(message.get("next-cursor") or "")
             if (
                 not items
+                or not fresh
                 or not cursor
-                or len(records) >= total
+                or (total is not None and len(records) >= total)
                 or (max_records is not None and len(records) >= max_records)
             ):
                 break
         return SearchResult(
             records=records,
             reported_total=total,
-            complete=len(records) == total,
+            complete=pager.complete(len(records), total, notes),
             request=loggable_params(dict(params, cursor="*")),
             endpoint=ENDPOINT,
             raw_pages=pages,
-            notes=["Crossref 'query' is relevance-ranked free text, not a Boolean search."],
+            notes=notes,
         )

@@ -11,8 +11,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from open_sysrev.search.connectors.base import Connector, ConnectorError, SearchResult
-from open_sysrev.search.http import loggable_params
+from open_sysrev.search.connectors.base import (
+    Connector,
+    ConnectorError,
+    Pager,
+    SearchResult,
+    reported_total,
+)
+from open_sysrev.search.http import SearchHTTPError, loggable_params
 from open_sysrev.search.records import Record, make_record
 
 ENDPOINT = "https://api.openalex.org/works"
@@ -82,34 +88,54 @@ class OpenAlexConnector(Connector):
             params["api_key"] = self.config.openalex_api_key
         records: list[Record] = []
         pages: list[bytes] = []
+        notes: list[str] = []
+        pager = Pager()
         cursor = "*"
         total: int | None = None
+        first = True
         while True:
-            response = self.client.get(ENDPOINT, dict(params, cursor=cursor))
+            try:
+                response = self.client.get(ENDPOINT, dict(params, cursor=cursor))
+            except SearchHTTPError as exc:
+                if exc.status == 401 and not self.config.openalex_api_key:
+                    raise ConnectorError(
+                        "OpenAlex refused the request (HTTP 401): it needs a free API key to "
+                        "page past the first page of results. Set SYSREV_OPENALEX_API_KEY (or "
+                        "openalex.api_key in the search configuration) and run again."
+                    ) from exc
+                raise
             pages.append(response.body)
             data = response.json()
             if not isinstance(data, dict) or "results" not in data:
                 raise ConnectorError("OpenAlex response has no 'results'")
-            if total is None:
-                total = int((data.get("meta") or {}).get("count", 0))
+            meta = data.get("meta") or {}
+            if first:
+                total = reported_total(meta.get("count"))
+                first = False
             items = data["results"]
-            for item in items:
-                if max_records is not None and len(records) >= max_records:
-                    break
-                records.append(parse_openalex(item, self._key(key_prefix, len(records))))
-            cursor = str((data.get("meta") or {}).get("next_cursor") or "")
+            room = None if max_records is None else max_records - len(records)
+            page = [
+                parse_openalex(item, self._key(key_prefix, len(records) + i))
+                for i, item in enumerate(items[:room] if room is not None else items)
+            ]
+            fresh = pager.add_page(page)
+            records.extend(page)
+            cursor = str(meta.get("next_cursor") or "")
             if (
                 not items
+                or not fresh
                 or not cursor
-                or len(records) >= total
+                or (total is not None and len(records) >= total)
                 or (max_records is not None and len(records) >= max_records)
+                or pager.token_repeated(cursor)
             ):
                 break
         return SearchResult(
             records=records,
             reported_total=total,
-            complete=len(records) == total,
+            complete=pager.complete(len(records), total, notes),
             request=loggable_params(dict(params, cursor="*")),
             endpoint=ENDPOINT,
             raw_pages=pages,
+            notes=notes,
         )

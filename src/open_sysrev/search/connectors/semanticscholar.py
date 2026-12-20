@@ -10,7 +10,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from open_sysrev.search.connectors.base import Connector, ConnectorError, SearchResult
+from open_sysrev.search.connectors.base import (
+    Connector,
+    ConnectorError,
+    Pager,
+    SearchResult,
+    reported_total,
+)
 from open_sysrev.search.http import loggable_params
 from open_sysrev.search.records import Record, make_record
 
@@ -56,8 +62,11 @@ class SemanticScholarConnector(Connector):
         headers = {"x-api-key": self.config.s2_api_key} if self.config.s2_api_key else {}
         records: list[Record] = []
         pages: list[bytes] = []
+        notes: list[str] = []
+        pager = Pager()
         total: int | None = None
         token: str | None = None
+        first = True
         while True:
             request = dict(params, token=token) if token else params
             response = self.client.get(ENDPOINT, request, headers)
@@ -65,24 +74,35 @@ class SemanticScholarConnector(Connector):
             data = response.json()
             if not isinstance(data, dict) or "data" not in data:
                 raise ConnectorError("Semantic Scholar response has no 'data'")
-            if total is None:
-                total = int(data.get("total", 0))
+            if first:
+                total = reported_total(data.get("total"))
+                first = False
             items = data["data"] or []
-            for item in items:
-                if max_records is not None and len(records) >= max_records:
-                    break
-                records.append(parse_s2(item, self._key(key_prefix, len(records))))
+            room = None if max_records is None else max_records - len(records)
+            page = [
+                parse_s2(item, self._key(key_prefix, len(records) + i))
+                for i, item in enumerate(items[:room] if room is not None else items)
+            ]
+            fresh = pager.add_page(page)
+            records.extend(page)
             token = data.get("token")
-            if not items or not token or (max_records is not None and len(records) >= max_records):
+            if (
+                not items
+                or not fresh
+                or not token
+                or (max_records is not None and len(records) >= max_records)
+                or pager.token_repeated(str(token))
+            ):
                 break
+        complete = pager.complete(len(records), total, notes)
+        if total is not None and len(records) != total:
+            notes.append("Semantic Scholar reports approximate totals for bulk search.")
         return SearchResult(
             records=records,
             reported_total=total,
-            complete=len(records) == total,
+            complete=complete,
             request=loggable_params(params),
             endpoint=ENDPOINT,
             raw_pages=pages,
-            notes=["Semantic Scholar reports approximate totals for bulk search."]
-            if total is not None and len(records) != total
-            else [],
+            notes=notes,
         )
