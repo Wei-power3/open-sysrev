@@ -2,6 +2,9 @@
 
 **Open-source, AI-assisted, human-decided systematic reviews of health interventions.**
 
+> **Development is paused (since 21 December 2026), with no date set for resuming.**
+> Phases 0–2 are merged. The next step would be Phase 3, screening.
+>
 > **Status: pre-alpha (Phase 2 — search).** The tool cannot run a whole review yet. What
 > works today: creating a review folder, writing and validating a protocol, locking it and
 > recording amendments, a hash-chained audit log with verification, a provider-agnostic LLM
@@ -62,9 +65,9 @@ Each phase lands as its own pull request and ends with passing tests.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Scaffold: repository, licence, governance, CI, methodology and validation plans, ADR-0001 | **In progress (this release)** |
-| 1 | Protocol schema (versioned, hashed, amendment log), append-only audit log, provider-agnostic LLM adapter | Built (in review) |
-| 2 | Search connectors (PubMed, Europe PMC, OpenAlex, Semantic Scholar, Crossref, ClinicalTrials.gov), export import, deduplication, PRISMA-S search log, PRESS worksheet | Built (in review) |
+| 0 | Scaffold: repository, licence, governance, CI, methodology and validation plans, ADR-0001 | Merged |
+| 1 | Protocol schema (versioned, hashed, amendment log), append-only audit log, provider-agnostic LLM adapter | Merged |
+| 2 | Search connectors (PubMed, Europe PMC, OpenAlex, Semantic Scholar, Crossref, ClinicalTrials.gov), export import, deduplication, PRISMA-S search log, PRESS worksheet | Merged |
 | 3 | Dual independent screening, Cohen's κ, conflict resolution, ASReview bridge, documented stopping rule; SYNERGY validation | Planned |
 | 4 | Legal full-text retrieval, quote-grounded extraction with second independent extraction; extraction validation | Planned |
 | 5 | Risk of bias (RoB 2, ROBINS-I), meta-analysis (REML + Hartung-Knapp), SWiM, GRADE | Planned |
@@ -95,13 +98,18 @@ sysrev protocol export --dir my-review -o prospero.md
 sysrev audit verify --dir my-review
 ```
 
-See the [protocol and audit user guide](docs/user-guide/protocol-and-audit.md).
+The search stage adds `sysrev search` and `sysrev dedup`. See the user guides for
+[protocol and audit](docs/user-guide/protocol-and-audit.md) and
+[search and deduplication](docs/user-guide/search-and-dedup.md).
 
 ## Documentation
 
 - [Methodology](docs/METHODOLOGY.md): the standard behind each stage, with full references
 - [Architecture](docs/ARCHITECTURE.md)
 - [User guide: protocol and audit log](docs/user-guide/protocol-and-audit.md)
+- [User guide: search and deduplication](docs/user-guide/search-and-dedup.md)
+- [Light review playbook](playbook/PLAYBOOK.md): a separate trial, written instructions for
+  an AI coding agent; it does not use this software
 - [AI use and limitations](docs/AI_USE_AND_LIMITATIONS.md)
 - [Validation plan](docs/VALIDATION.md)
 - [Architecture decision records](docs/adr/)
