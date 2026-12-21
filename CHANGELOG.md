@@ -6,7 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+Development paused on 2026-12-21 after Phase 2, with no date set for resuming.
+
 ### Added
+- `playbook/PLAYBOOK.md`: a light literature-review playbook for AI coding agents (v0,
+  trial). It is separate from the software. One trial run stopped after title and abstract
+  screening, so the later steps are untested.
 - `AGENTS.md` (with a one-line `CLAUDE.md` that imports it): rules for AI agents
   contributing to the project: roles (Claude builds, Codex reviews read-only), independent
   spec-based tests and second implementations, the QC loop, scientific rules, and what

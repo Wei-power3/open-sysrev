@@ -6,8 +6,12 @@ Antigravity) follows to run a small, careful literature review on one question.
 It needs no software install, no paid API and no API key. It uses PubMed, which is free,
 and the AI subscription you already have.
 
-> **Status:** v0, a trial. It has not yet been tested on a real review. The open-sysrev
-> software in this repository is a separate, paused effort; this playbook does not use it.
+> **Status:** v0, a trial, paused on 21 December 2026. One trial review ran through title and
+> abstract screening (step 3) and stopped before the disagreements were settled. Full text,
+> extraction and synthesis are untested, and the accuracy of the AI screening has not been
+> checked against human decisions. Known gap: there is no step for ranking papers by
+> importance. The open-sysrev software in this repository is a separate, also paused effort;
+> this playbook does not use it.
 
 ---
 
